@@ -68,8 +68,8 @@ Pick one. If you only want to use Purify, take the ready build.
 
 | | For | File |
 |---|---|---|
-| **Ready build** | Using it right away | [Purify-win64.zip](https://github.com/MohmmedRad/Purify/releases/latest/download/Purify-win64.zip) |
-| **Source code** | Reading it, changing it, or building it yourself | [Purify-source.zip](https://github.com/MohmmedRad/Purify/releases/latest/download/Purify-source.zip) |
+| **Ready build** | Using it right away | [Purify-win64.zip](https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest/download/Purify-win64.zip) |
+| **Source code** | Reading it, changing it, or building it yourself | [Purify-source.zip](https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest/download/Purify-source.zip) |
 
 ## Getting started
 
@@ -151,8 +151,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 Download `Purify-source.zip` and extract it, or clone the repository:
 
 ```powershell
-git clone https://github.com/MohmmedRad/Purify.git
-cd Purify
+git clone https://github.com/MohmmedRad/Purify-Phoenix-Stereo.git
+cd Purify-Phoenix-Stereo
 ```
 
 Then build it and install it:

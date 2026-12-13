@@ -1,15 +1,15 @@
 //! Zero-dependency GitHub release update checker via Windows `winhttp.dll`.
 //!
-//! Checks `https://api.github.com/repos/MohmmedRad/Purify/releases/latest`
+//! Checks `https://api.github.com/repos/MohmmedRad/Purify-Phoenix-Stereo/releases/latest`
 //! (with redirect fallback on `github.com/.../releases/latest` if API rate-limited).
 
 use core::ffi::c_void;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_OWNER: &str = "MohmmedRad";
-pub const GITHUB_REPO: &str = "Purify";
-pub const GITHUB_REPO_URL: &str = "https://github.com/MohmmedRad/Purify";
-pub const GITHUB_RELEASES_URL: &str = "https://github.com/MohmmedRad/Purify/releases/latest";
+pub const GITHUB_REPO: &str = "Purify-Phoenix-Stereo";
+pub const GITHUB_REPO_URL: &str = "https://github.com/MohmmedRad/Purify-Phoenix-Stereo";
+pub const GITHUB_RELEASES_URL: &str = "https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateImportance {
@@ -530,7 +530,7 @@ fn https_get(
     })
 }
 
-/// Checks GitHub (`https://github.com/MohmmedRad/Purify`) for a newer release than `current`.
+/// Checks GitHub (`https://github.com/MohmmedRad/Purify-Phoenix-Stereo`) for a newer release than `current`.
 #[cfg(windows)]
 pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
     let api_path = format!("/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
@@ -607,17 +607,17 @@ mod tests {
     #[test]
     fn github_json_parsing() {
         let sample = r#"{
-            "url": "https://api.github.com/repos/MohmmedRad/Purify/releases/123",
-            "html_url": "https://github.com/MohmmedRad/Purify/releases/tag/v1.2.0",
+            "url": "https://api.github.com/repos/MohmmedRad/Purify-Phoenix-Stereo/releases/123",
+            "html_url": "https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/tag/v1.2.0",
             "tag_name": "v1.2.0",
             "name": "Purify stereo v1.2.0",
-            "body": "{critical}\r\n[Discord Phoenix 2.0 + smoother audio boost!]\r\n\r\n- [x] Fixed Canary\r\n- See [docs](https://github.com/MohmmedRad/Purify)"
+            "body": "{critical}\r\n[Discord Phoenix 2.0 + smoother audio boost!]\r\n\r\n- [x] Fixed Canary\r\n- See [docs](https://github.com/MohmmedRad/Purify-Phoenix-Stereo)"
         }"#;
         let (tag, url, msg, importance) = parse_github_release_json(sample).unwrap();
         assert_eq!(tag, "v1.2.0");
         assert_eq!(
             url,
-            "https://github.com/MohmmedRad/Purify/releases/tag/v1.2.0"
+            "https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/tag/v1.2.0"
         );
         assert_eq!(
             msg.as_deref(),
@@ -680,10 +680,10 @@ mod tests {
 
     #[test]
     fn redirect_url_parsing() {
-        let loc = "https://github.com/MohmmedRad/Purify/releases/tag/v1.3.4";
+        let loc = "https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/tag/v1.3.4";
         assert_eq!(parse_tag_from_redirect_url(loc).as_deref(), Some("v1.3.4"));
         assert_eq!(
-            parse_tag_from_redirect_url("https://github.com/MohmmedRad/Purify/releases"),
+            parse_tag_from_redirect_url("https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases"),
             None
         );
     }

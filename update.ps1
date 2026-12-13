@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Updates Purify stereo directly from GitHub Releases (https://github.com/MohmmedRad/Purify).
+    Updates Purify stereo directly from GitHub Releases (https://github.com/MohmmedRad/Purify-Phoenix-Stereo).
 
 .DESCRIPTION
-    Checks https://github.com/MohmmedRad/Purify for the latest release, downloads the Windows x64
+    Checks https://github.com/MohmmedRad/Purify-Phoenix-Stereo for the latest release, downloads the Windows x64
     release archive, replaces Purify.exe and purify_hook.dll in %LocalAppData%\Purify
     while preserving your saved purify.ini settings, and restarts the silent background watcher.
 
@@ -47,7 +47,7 @@ try {
 } catch { }
 
 $RepoOwner = "MohmmedRad"
-$RepoName  = "Purify"
+$RepoName  = "Purify-Phoenix-Stereo"
 $ApiBase   = "https://api.github.com/repos/$RepoOwner/$RepoName/releases"
 $ExeName   = "Purify.exe"
 $DllName   = "purify_hook.dll"

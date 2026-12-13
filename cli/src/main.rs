@@ -138,7 +138,7 @@ fn print_help() {
            --once              Attach to currently running target process(es) and exit\n\
            --launch <PATH>     Launch Discord Phoenix from <PATH> and attach automatically\n\
            --verify <PATH>     Offline dry-run: verify all 9 hooks against Discord.exe / discord_media_core.dll\n\
-           --check-update      Check GitHub (MohmmedRad/Purify) for a newer release\n\n\
+           --check-update      Check GitHub (MohmmedRad/Purify-Phoenix-Stereo) for a newer release\n\n\
          AUDIO OPTIONS:\n\
            --gain <dB>         Built-in mic volume boost/cut in dB (-12..=+30, default: 0)\n\
            --vbr               Keep Opus VBR instead of forcing CBR\n\

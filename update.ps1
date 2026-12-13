@@ -104,7 +104,7 @@ function Get-InstalledVersion([string]$dir) {
 }
 
 function Get-PhoenixProcesses {
-    Get-Process -Name "Discord", "DiscordPTB", "DiscordCanary" -ErrorAction SilentlyContinue | Where-Object {
+    Get-Process -Name "Discord", "DiscordPTB", "DiscordCanary", "DiscordDevelopment" -ErrorAction SilentlyContinue | Where-Object {
         try {
             $p = $_.Path
             if (-not $p) { return $false }

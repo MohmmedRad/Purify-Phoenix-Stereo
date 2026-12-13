@@ -69,7 +69,8 @@ Pick one. If you only want to use Purify, take the ready build.
 ### Requirements
 
 - Windows 10 or 11, 64-bit
-- Discord Phoenix (the regular Discord app is not supported)
+- Discord Phoenix, started normally or through [Sunbird](https://sunbird.tools) (the regular Discord app is not
+  supported)
 - A stereo microphone, audio interface or virtual mixer. A mono microphone works, but both sides will sound the same.
 
 Nothing else needs to be installed.

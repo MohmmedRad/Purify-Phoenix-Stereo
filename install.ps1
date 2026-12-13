@@ -54,7 +54,7 @@ function Write-Warn([string]$msg) { Write-Host "  [!] $msg" -ForegroundColor Yel
 function Write-Err([string]$msg)  { Write-Host "  [x] $msg" -ForegroundColor Red }
 
 function Get-PhoenixProcesses {
-    Get-Process -Name "Discord", "DiscordPTB", "DiscordCanary" -ErrorAction SilentlyContinue | Where-Object {
+    Get-Process -Name "Discord", "DiscordPTB", "DiscordCanary", "DiscordDevelopment" -ErrorAction SilentlyContinue | Where-Object {
         try {
             $p = $_.Path
             if (-not $p) { return $false }

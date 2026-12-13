@@ -419,6 +419,8 @@ fn is_discord_client_exe_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("Discord.exe")
         || name.eq_ignore_ascii_case("DiscordPTB.exe")
         || name.eq_ignore_ascii_case("DiscordCanary.exe")
+        // Development-channel builds, which Sunbird can install and start.
+        || name.eq_ignore_ascii_case("DiscordDevelopment.exe")
 }
 
 struct TargetProcess {
@@ -914,5 +916,20 @@ fn main() {
             750
         };
         thread::sleep(Duration::from_millis(poll_ms));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_discord_client_exe_name;
+
+    #[test]
+    fn recognises_every_phoenix_client_name() {
+        for name in ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "DiscordDevelopment.exe", "discorddevelopment.exe"] {
+            assert!(is_discord_client_exe_name(name), "{name}");
+        }
+        for name in ["DiscordHookHelper.exe", "Discord Helper (Crash Handler).exe", "sunbird.exe"] {
+            assert!(!is_discord_client_exe_name(name), "{name}");
+        }
     }
 }

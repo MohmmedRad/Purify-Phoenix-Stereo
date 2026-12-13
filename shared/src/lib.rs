@@ -1,0 +1,1089 @@
+//! Shared configuration, Opus ctl constants, structural hook resolver, x64 prologue
+//! length decoder, and GitHub update checker for Discord Purify stereo.
+
+pub mod updater;
+
+/// Standard libopus 1.5.2 encoder CTL request IDs (verified in discord_media.exe).
+pub mod opus {
+    pub const OPUS_SET_BITRATE: i32 = 4002;       // 0xFA2
+    pub const OPUS_SET_MAX_BANDWIDTH: i32 = 4004; // 0xFA4
+    pub const OPUS_SET_VBR: i32 = 4006;           // 0xFA6
+    pub const OPUS_SET_BANDWIDTH: i32 = 4008;     // 0xFA8
+    pub const OPUS_SET_COMPLEXITY: i32 = 4010;    // 0xFAA
+    pub const OPUS_SET_INBAND_FEC: i32 = 4012;    // 0xFAC
+    pub const OPUS_SET_DTX: i32 = 4016;           // 0xFB0
+    pub const OPUS_SET_FORCE_CHANNELS: i32 = 4022;// 0xFB6
+    pub const OPUS_SET_SIGNAL: i32 = 4024;        // 0xFB8
+    pub const OPUS_SET_LSB_DEPTH: i32 = 4036;     // 0xFC4
+    pub const OPUS_SET_FORCE_MODE: i32 = 11002;   // 0x2AFA
+
+    pub const OPUS_AUTO: usize = (-1000isize) as usize;
+    pub const OPUS_BANDWIDTH_NARROWBAND: usize = 1101;
+    pub const OPUS_BANDWIDTH_WIDEBAND: usize = 1103;
+    pub const OPUS_BANDWIDTH_SUPERWIDEBAND: usize = 1104;
+    pub const OPUS_BANDWIDTH_FULLBAND: usize = 1105;
+    pub const OPUS_SIGNAL_MUSIC: usize = 3002;
+    pub const MODE_CELT_ONLY: usize = 1002;
+    pub const OPUS_APPLICATION_AUDIO: i32 = 2049;
+    /// Highest bitrate a 20 ms Opus packet (1275 bytes) can carry, in kbps.
+    pub const MAX_BITRATE_KBPS: u16 = 510;
+    pub const MIN_BITRATE_KBPS: u16 = 32;
+}
+
+/// Minimal x86_64 instruction-length decoder (covering MSVC/LLVM Rust prologues).
+/// Returns `None` for unsupported opcodes, direct relative branches (`E8`/`E9`),
+/// or RIP-relative memory operands (`mod=0, rm=5`) that cannot be copied raw into a trampoline.
+fn insn_len_no_rip(code: &[u8]) -> Option<usize> {
+    let mut i = 0usize;
+
+    // Legacy prefixes
+    while i < code.len() && matches!(code[i], 0x66 | 0x67 | 0xF0 | 0xF2 | 0xF3 | 0x2E | 0x3E) {
+        i += 1;
+        if i > 4 {
+            return None;
+        }
+    }
+    if i >= code.len() {
+        return None;
+    }
+
+    // Optional REX prefix
+    let mut rex = 0u8;
+    if (code[i] & 0xF0) == 0x40 {
+        rex = code[i];
+        i += 1;
+        if i >= code.len() {
+            return None;
+        }
+    }
+    let rex_w = (rex & 0x08) != 0;
+
+    let op = code[i];
+    i += 1;
+
+    match op {
+        // push/pop reg, nop, ret
+        0x50..=0x5F | 0x90 | 0xC3 => Some(i),
+        // push imm8 / mov r8, imm8
+        0x6A | 0xB0..=0xB7 => (i + 1 <= code.len()).then_some(i + 1),
+        // push imm32
+        0x68 => (i + 4 <= code.len()).then_some(i + 4),
+        // mov reg, imm32 / movabs reg, imm64
+        0xB8..=0xBF => {
+            let imm = if rex_w { 8 } else { 4 };
+            (i + imm <= code.len()).then_some(i + imm)
+        }
+        // Two-byte opcode 0F xx
+        0x0F => {
+            if i >= code.len() {
+                return None;
+            }
+            let op2 = code[i];
+            i += 1;
+            match op2 {
+                // movzx / movsx / movups / movaps / movdqa / imul / cmovcc
+                0x10 | 0x11 | 0x28 | 0x29 | 0x40..=0x4F | 0xAF | 0xB6 | 0xB7 | 0xBE | 0xBF => {
+                    modrm_len_no_rip(code, i)
+                }
+                _ => None,
+            }
+        }
+        // ALU r/m, imm8 / mov r/m8, imm8
+        0x83 | 0xC6 => modrm_len_no_rip(code, i).and_then(|n| (n + 1 <= code.len()).then_some(n + 1)),
+        // ALU r/m, imm32 / mov r/m, imm32
+        0x81 | 0xC7 => modrm_len_no_rip(code, i).and_then(|n| (n + 4 <= code.len()).then_some(n + 4)),
+        // mov / lea / add / sub / xor / cmp / test / and / or with ModR/M
+        0x00..=0x03
+        | 0x08..=0x0B
+        | 0x20..=0x23
+        | 0x28..=0x2B
+        | 0x30..=0x33
+        | 0x38..=0x3B
+        | 0x63
+        | 0x84..=0x8B
+        | 0x8D => modrm_len_no_rip(code, i),
+        _ => None,
+    }
+}
+
+fn modrm_len_no_rip(code: &[u8], mut i: usize) -> Option<usize> {
+    if i >= code.len() {
+        return None;
+    }
+    let modrm = code[i];
+    i += 1;
+    let md = modrm >> 6;
+    let rm = modrm & 7;
+
+    if md != 3 && rm == 4 {
+        if i >= code.len() {
+            return None;
+        }
+        let sib = code[i];
+        i += 1;
+        let base = sib & 7;
+        if md == 0 && base == 5 {
+            i += 4;
+        }
+    }
+
+    match md {
+        0 => {
+            if rm == 5 {
+                // RIP-relative disp32 cannot be copied verbatim without relocation
+                return None;
+            }
+        }
+        1 => i += 1,
+        2 => i += 4,
+        _ => {}
+    }
+
+    (i <= code.len()).then_some(i)
+}
+
+/// Computes the exact number of prologue bytes (`>= 14`, `<= 32`) ending on an x86_64
+/// instruction boundary with no RIP-relative operands, suitable for `InlineHook::install`.
+pub fn calc_stolen_len(code: &[u8]) -> Option<usize> {
+    let mut total = 0usize;
+    while total < 14 {
+        let step = insn_len_no_rip(&code[total..])?;
+        total += step;
+        if total > 32 {
+            return None;
+        }
+    }
+    Some(total)
+}
+
+macro_rules! aob {
+    ($($tok:tt),* $(,)?) => {
+        &[$(aob!(@byte $tok)),*]
+    };
+    (@byte ?) => { None };
+    (@byte $b:literal) => { Some($b) };
+}
+
+const PAT_OPUS_ENCODER_NEW: &[Option<u8>] = aob![
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53,
+    0x48, 0x81, 0xEC, ?, 0x00, 0x00, 0x00,
+    0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00,
+    0x48, 0xC7, 0x45, ?, 0xFE, 0xFF, 0xFF, 0xFF,
+    0x4D, 0x89, 0xCE, 0x44, 0x89, 0xC7, 0x89, 0xD3, 0x48, 0x89, 0xCE
+];
+
+const PAT_BETA_REOPEN_DEV: &[Option<u8>] = aob![
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
+    0x48, 0x81, 0xEC, 0x28, 0x01, 0x00, 0x00,
+    0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00,
+    0x48, 0xC7, 0x85, 0xA0, 0x00, 0x00, 0x00, 0xFE, 0xFF, 0xFF, 0xFF,
+    0x4C, 0x89, 0x8D, 0x90, 0x00, 0x00, 0x00,
+    0x4C, 0x89, 0x85, 0x88, 0x00, 0x00, 0x00,
+    0x88, 0xD3, 0x48, 0x89, 0xCE, 0x48, 0x81, 0xC1, 0xB0, 0x03, 0x00, 0x00
+];
+
+/// Resolved RVAs and auto-extracted struct offsets for all 9 stereo hooks.
+/// Works across Official Discord Phoenix 2.0 (`discord_media_core.dll`, Stable & Canary)
+/// and Legacy Discord Phoenix Beta (`Discord.exe` / `discord_media.exe`).
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedStereo {
+    pub opus_encoder_ctl: Option<usize>,
+    pub opus_encode_float: Option<usize>,
+    pub opus_encoder_create: Option<usize>,
+    pub opus_encoder_new: Option<usize>,
+    pub conn_set_codecs: Option<usize>,
+    pub voice_proc_configure: Option<usize>,
+    pub apm_process_capture: Option<usize>,
+    pub audio_dev_open: Option<usize>,
+    pub audio_dev_reopen: Option<usize>,
+    /// Auto-extracted `AudioDeviceManager` capture format offsets:
+    /// `+0x738 / +0x73c` on Official Phoenix 2.0, `+0x748 / +0x74c` on Legacy Beta.
+    pub capture_sr_off: usize,
+    pub capture_ch_off: usize,
+}
+
+impl ResolvedStereo {
+    pub const TOTAL_HOOKS: usize = 9;
+
+    pub fn entries(&self) -> [(&'static str, Option<usize>); 9] {
+        [
+            ("Conn::set_codecs", self.conn_set_codecs),
+            ("OpusEncoder::new", self.opus_encoder_new),
+            ("opus_encoder_create", self.opus_encoder_create),
+            ("opus_encoder_ctl", self.opus_encoder_ctl),
+            ("opus_encode_float", self.opus_encode_float),
+            ("VoiceProcessingStage::configure", self.voice_proc_configure),
+            ("AudioProcessing::process_capture", self.apm_process_capture),
+            ("AudioDeviceManager::open_device", self.audio_dev_open),
+            ("AudioDeviceManager::reopen_device", self.audio_dev_reopen),
+        ]
+    }
+
+    pub fn resolved_count(&self) -> usize {
+        self.entries().iter().filter(|(_, rva)| rva.is_some()).count()
+    }
+}
+
+fn text_slice<'a>(text: &'a [u8], text_rva: usize, rva: usize, len: usize) -> Option<&'a [u8]> {
+    let off = rva.checked_sub(text_rva)?;
+    let end = off.checked_add(len)?;
+    text.get(off..end)
+}
+
+fn find_first_call_in(text: &[u8], text_rva: usize, start_rva: usize, max_scan: usize) -> Option<(usize, usize)> {
+    let code = text_slice(text, text_rva, start_rva, max_scan)?;
+    for i in 0..code.len().saturating_sub(5) {
+        if code[i] == 0xE8 {
+            let rel = i32::from_le_bytes([code[i + 1], code[i + 2], code[i + 3], code[i + 4]]);
+            let call_rva = start_rva + i;
+            let dst = ((call_rva as isize).wrapping_add(5).wrapping_add(rel as isize)) as usize;
+            if dst >= text_rva && (dst - text_rva) < text.len() {
+                return Some((call_rva, dst));
+            }
+        }
+    }
+    None
+}
+
+fn walk_back_to_prologue(text: &[u8], hit_off: usize, max_back: usize, prefix: &[u8]) -> Option<usize> {
+    let start = hit_off.saturating_sub(max_back);
+    let mut i = hit_off;
+    while i >= start {
+        if i + prefix.len() <= text.len() && &text[i..i + prefix.len()] == prefix {
+            return Some(i);
+        }
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    None
+}
+
+fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    let nlen = needle.len();
+    if nlen == 0 || nlen > hay.len() {
+        return None;
+    }
+    let max_start = hay.len() - nlen;
+    if nlen >= 4 {
+        let first4 = u32::from_ne_bytes([needle[0], needle[1], needle[2], needle[3]]);
+        let mut i = 0usize;
+        while i <= max_start {
+            let word = u32::from_ne_bytes([hay[i], hay[i + 1], hay[i + 2], hay[i + 3]]);
+            if word == first4 && (nlen == 4 || &hay[i + 4..i + nlen] == &needle[4..]) {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    } else if nlen == 3 {
+        let b0 = needle[0];
+        let b1 = needle[1];
+        let b2 = needle[2];
+        let mut i = 0usize;
+        while i <= max_start {
+            if hay[i] == b0 && hay[i + 1] == b1 && hay[i + 2] == b2 {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    } else {
+        hay.windows(nlen).position(|w| w == needle)
+    }
+}
+
+/// Structurally resolves all 9 stereo hooks and version-specific capture format offsets
+/// inside a PE64 `.text` section (`discord_media_core.dll` on Phoenix 2.0, or
+/// `Discord.exe` / `discord_media.exe` on Legacy Beta).
+pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
+    // 1. OpusEncoder::new
+    let opus_new_hits = scan_aob(text, PAT_OPUS_ENCODER_NEW);
+    let opus_encoder_new = if opus_new_hits.len() == 1 {
+        Some(text_rva + opus_new_hits[0])
+    } else {
+        None
+    };
+
+    // 2. opus_encoder_create & 3. opus_encoder_ctl traced structurally from OpusEncoder::new
+    let mut opus_encoder_create = None;
+    let mut opus_encoder_ctl = None;
+    if let Some(new_rva) = opus_encoder_new {
+        // 1st call in OpusEncoder::new -> wrapper -> 1st call = opus_encoder_create (checks 48000 = 0xbb80)
+        if let Some((_, wrap_create)) = find_first_call_in(text, text_rva, new_rva + 0x20, 0x40) {
+            if let Some((_, cand_create)) = find_first_call_in(text, text_rva, wrap_create, 0x60) {
+                if let Some(cb) = text_slice(text, text_rva, cand_create, 0x50) {
+                    if find_subslice(cb, &[0x81, 0xF9, 0x80, 0xBB, 0x00, 0x00]).is_some() {
+                        opus_encoder_create = Some(cand_create);
+                    }
+                }
+            }
+        }
+        // `mov r9d, 0xfa00` (64000 bps) -> next call -> wrapper -> 1st call = opus_encoder_ctl
+        if let Some(nb) = text_slice(text, text_rva, new_rva, 0x140) {
+            if let Some(p64k) = find_subslice(nb, &[0x41, 0xB9, 0x00, 0xFA, 0x00, 0x00]) {
+                if let Some((_, wrap_ctl)) = find_first_call_in(text, text_rva, new_rva + p64k + 6, 0x20)
+                {
+                    if let Some((_, cand_ctl)) = find_first_call_in(text, text_rva, wrap_ctl, 0x50) {
+                        if let Some(cb) = text_slice(text, text_rva, cand_ctl, 16) {
+                            if cb.starts_with(&[0x89, 0x54, 0x24, 0x10]) {
+                                opus_encoder_ctl = Some(cand_ctl);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. opus_encode_float (lives right before opus_encoder_ctl in libopus; verify +0x60 = 1)
+    let mut opus_encode_float = None;
+    let enc_prol = &[
+        0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18,
+        0x57, 0x48, 0x83, 0xEC, 0x70,
+    ];
+    let enc_marker = &[0xC7, 0x44, 0x24, 0x60, 0x01, 0x00, 0x00, 0x00];
+    if let Some(ctl_rva) = opus_encoder_ctl {
+        let ctl_off = ctl_rva - text_rva;
+        let lo = ctl_off.saturating_sub(0x400);
+        if let Some(rel) = find_subslice(&text[lo..ctl_off], enc_prol) {
+            let cand = lo + rel;
+            if cand + 0x50 <= text.len()
+                && find_subslice(&text[cand..cand + 0x50], enc_marker).is_some()
+            {
+                opus_encode_float = Some(text_rva + cand);
+            }
+        }
+    }
+    if opus_encode_float.is_none() {
+        let mut off = 0usize;
+        let mut hits = Vec::new();
+        while off + 0x50 <= text.len() {
+            if let Some(rel) = find_subslice(&text[off..], enc_prol) {
+                let p = off + rel;
+                if p + 0x50 <= text.len()
+                    && find_subslice(&text[p..p + 0x50], enc_marker).is_some()
+                {
+                    hits.push(text_rva + p);
+                }
+                off = p + enc_prol.len();
+            } else {
+                break;
+            }
+        }
+        if hits.len() == 1 {
+            opus_encode_float = Some(hits[0]);
+        }
+    }
+
+    // Fallback for opus_encoder_ctl & opus_encoder_create directly adjacent to opus_encode_float
+    if let Some(enc_rva) = opus_encode_float {
+        let enc_off = enc_rva - text_rva;
+        if opus_encoder_ctl.is_none() {
+            let hi = (enc_off + 0x200).min(text.len());
+            if let Some(rel) = find_subslice(&text[enc_off..hi], &[0x89, 0x54, 0x24, 0x10]) {
+                opus_encoder_ctl = Some(text_rva + enc_off + rel);
+            }
+        }
+        if opus_encoder_create.is_none() {
+            let lo = enc_off.saturating_sub(0x600);
+            if let Some(rel) =
+                find_subslice(&text[lo..enc_off], &[0x81, 0xF9, 0x80, 0xBB, 0x00, 0x00])
+            {
+                let cmp_off = lo + rel;
+                let fn_off = walk_back_to_prologue(text, cmp_off, 0x38, &[0x48, 0x8B, 0xC4])
+                    .or_else(|| {
+                        walk_back_to_prologue(
+                            text,
+                            cmp_off,
+                            0x38,
+                            &[0x48, 0x89, 0x5C, 0x24, 0x08],
+                        )
+                    });
+                if let Some(fo) = fn_off {
+                    opus_encoder_create = Some(text_rva + fo);
+                }
+            }
+        }
+    }
+
+    // 5. Conn::set_codecs (`[rdx+0x28]`, `[rdx+0x30]`, `lea rcx, [rdx+0x38]`, `shl <reg>, 5`)
+    //    Order- and register-independent across Beta 0.1.x, Stable 2.0, and Canary 2.0.101441+.
+    let mut conn_hits = Vec::new();
+    let mut pos = 0usize;
+    while pos + 0x40 <= text.len() {
+        if let Some(rel) = find_subslice(&text[pos..], &[0x48, 0x8D, 0x4A, 0x38]) {
+            let p = pos + rel;
+            let win = &text[p.saturating_sub(24)..p.saturating_add(44).min(text.len())];
+            let has_load_28 = win.windows(4).any(|w| {
+                (w[0] == 0x48 || w[0] == 0x4C)
+                    && w[1] == 0x8B
+                    && (w[2] & 0xC7) == 0x42
+                    && w[3] == 0x28
+            });
+            let has_load_30 = has_load_28
+                && win.windows(4).any(|w| {
+                    (w[0] == 0x48 || w[0] == 0x4C)
+                        && w[1] == 0x8B
+                        && (w[2] & 0xC7) == 0x42
+                        && w[3] == 0x30
+                });
+            let has_shl5 = has_load_30
+                && win.windows(4).any(|w| {
+                    (w[0] == 0x48 || w[0] == 0x49)
+                        && w[1] == 0xC1
+                        && (0xE0..=0xE7).contains(&w[2])
+                        && w[3] == 0x05
+                });
+            if has_shl5 {
+                if let Some(fn_off) = walk_back_to_prologue(
+                    text,
+                    p,
+                    0x60,
+                    &[
+                        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
+                        0x48, 0x81, 0xEC,
+                    ],
+                ) {
+                    if let (Some(&b1), Some(&b2)) = (text.get(fn_off + 16), text.get(fn_off + 17)) {
+                        if (0x01..=0x04).contains(&b1) && b2 == 0x00 {
+                            conn_hits.push(text_rva + fn_off);
+                        }
+                    }
+                }
+            }
+            pos = p + 4;
+        } else {
+            break;
+        }
+    }
+    conn_hits.dedup();
+    let conn_set_codecs = if conn_hits.len() == 1 {
+        Some(conn_hits[0])
+    } else {
+        None
+    };
+
+    // 6. VoiceProcessingStage::configure (`mov rdx, [rdx+0x630]` + `+0x67b` + `+0x67e`)
+    let mut vp_hits = Vec::new();
+    pos = 0;
+    while pos + 0x70 <= text.len() {
+        if let Some(rel) = find_subslice(&text[pos..], &[0x48, 0x8B, 0x92, 0x30, 0x06, 0x00, 0x00])
+        {
+            let p = pos + rel;
+            let win = &text[p..p.saturating_add(0x70).min(text.len())];
+            if find_subslice(win, &[0x7B, 0x06, 0x00, 0x00]).is_some()
+                && find_subslice(win, &[0x7E, 0x06, 0x00, 0x00]).is_some()
+            {
+                if let Some(fn_off) = walk_back_to_prologue(text, p, 0x50, &[0x55, 0x41, 0x57]) {
+                    vp_hits.push(text_rva + fn_off);
+                }
+            }
+            pos = p + 7;
+        } else {
+            break;
+        }
+    }
+    vp_hits.dedup();
+    let voice_proc_configure = if vp_hits.len() == 1 {
+        Some(vp_hits[0])
+    } else {
+        None
+    };
+
+    // 7. AudioProcessing::process_capture (`mov reg, [rdx+0x488]` + `imul 0x1e0`)
+    let mut apm_hits = Vec::new();
+    pos = 0;
+    while pos + 0x50 <= text.len() {
+        if let Some(rel) = find_subslice(&text[pos..], &[0x88, 0x04, 0x00, 0x00]) {
+            let p = pos + rel;
+            if p >= 3 && text[p - 3] == 0x4C && text[p - 2] == 0x8B {
+                let win = &text[p..p.saturating_add(48).min(text.len())];
+                if find_subslice(win, &[0xE0, 0x01, 0x00, 0x00]).is_some() {
+                    if let Some(fn_off) = walk_back_to_prologue(
+                        text,
+                        p,
+                        0x80,
+                        &[
+                            0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                        ],
+                    ) {
+                        apm_hits.push(text_rva + fn_off);
+                    }
+                }
+            }
+            pos = p + 4;
+        } else {
+            break;
+        }
+    }
+    apm_hits.dedup();
+    let apm_process_capture = if apm_hits.len() == 1 {
+        Some(apm_hits[0])
+    } else {
+        None
+    };
+
+    // 8. AudioDeviceManager::open_device (`movzx eax, dl` + capture_format sr/ch loads)
+    let mut open_hits: Vec<(usize, usize, usize)> = Vec::new();
+    pos = 0;
+    while pos + 24 <= text.len() {
+        if let Some(rel) = find_subslice(&text[pos..], &[0x0F, 0xB6, 0xC2]) {
+            let p = pos + rel;
+            let win = &text[p + 3..p.saturating_add(24).min(text.len())];
+            // Beta: `8B BC C1 48 07 00 00 | 0F B7 84 C1 4C 07 00 00`
+            // 2.0:  `C1 E0 03 | 8B BC 01 38 07 00 00 | 0F B7 9C 01 3C 07 00 00`
+            if let Some(m8b) = find_subslice(win, &[0x8B, 0xBC]) {
+                if m8b + 15 <= win.len()
+                    && win[m8b + 7] == 0x0F
+                    && win[m8b + 8] == 0xB7
+                    && win[m8b + 10] == win[m8b + 2]
+                {
+                    let sr_off = u32::from_le_bytes([
+                        win[m8b + 3],
+                        win[m8b + 4],
+                        win[m8b + 5],
+                        win[m8b + 6],
+                    ]) as usize;
+                    let ch_off = u32::from_le_bytes([
+                        win[m8b + 11],
+                        win[m8b + 12],
+                        win[m8b + 13],
+                        win[m8b + 14],
+                    ]) as usize;
+                    if (0x600..=0x900).contains(&sr_off) && ch_off == sr_off + 4 {
+                        if let Some(fn_off) = walk_back_to_prologue(
+                            text,
+                            p,
+                            0x50,
+                            &[
+                                0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
+                                0x53,
+                            ],
+                        ) {
+                            open_hits.push((text_rva + fn_off, sr_off, ch_off));
+                        }
+                    }
+                }
+            }
+            pos = p + 3;
+        } else {
+            break;
+        }
+    }
+    open_hits.dedup_by_key(|x| x.0);
+    let (audio_dev_open, capture_sr_off, capture_ch_off) = if open_hits.len() == 1 {
+        (Some(open_hits[0].0), open_hits[0].1, open_hits[0].2)
+    } else {
+        (None, 0x748, 0x74c)
+    };
+
+    // 9. AudioDeviceManager::reopen_device
+    let mut audio_dev_reopen = {
+        let h = scan_aob(text, PAT_BETA_REOPEN_DEV);
+        if h.len() == 1 {
+            Some(text_rva + h[0])
+        } else {
+            None
+        }
+    };
+    if audio_dev_reopen.is_none() {
+        if let Some(open_rva) = audio_dev_open {
+            let open_off = open_rva - text_rva;
+            let lo = open_off.saturating_sub(0x40000);
+            let mut cands = Vec::new();
+            for i in lo..open_off.saturating_sub(5) {
+                if text[i] == 0xE8 {
+                    let rel =
+                        i32::from_le_bytes([text[i + 1], text[i + 2], text[i + 3], text[i + 4]]);
+                    let dst = (((text_rva + i) as isize)
+                        .wrapping_add(5)
+                        .wrapping_add(rel as isize)) as usize;
+                    if dst == open_rva {
+                        if let Some(fn_off) = walk_back_to_prologue(
+                            text,
+                            i,
+                            0x800,
+                            &[
+                                0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
+                                0x53, 0x48, 0x81, 0xEC, 0x48, 0x01, 0x00, 0x00,
+                            ],
+                        ) {
+                            if fn_off + 0x40 <= text.len()
+                                && find_subslice(
+                                    &text[fn_off..fn_off + 0x40],
+                                    &[0x89, 0xD3, 0x48, 0x89, 0xCE],
+                                )
+                                .is_some()
+                            {
+                                cands.push(text_rva + fn_off);
+                            }
+                        }
+                    }
+                }
+            }
+            cands.dedup();
+            if cands.len() == 1 {
+                audio_dev_reopen = Some(cands[0]);
+            }
+        }
+    }
+
+    ResolvedStereo {
+        opus_encoder_ctl,
+        opus_encode_float,
+        opus_encoder_create,
+        opus_encoder_new,
+        conn_set_codecs,
+        voice_proc_configure,
+        apm_process_capture,
+        audio_dev_open,
+        audio_dev_reopen,
+        capture_sr_off,
+        capture_ch_off,
+    }
+}
+
+/// Minimum and maximum microphone gain boost in decibels.
+pub const MIN_GAIN_DB: i16 = -12;
+pub const MAX_GAIN_DB: i16 = 30;
+
+/// Effective Opus sample rates in kHz. Discord's pipeline runs at 48 kHz, so that is the ceiling;
+/// lower rates narrow the encoded bandwidth.
+pub const SAMPLE_RATES_KHZ: [u16; 4] = [8, 16, 24, 48];
+
+/// Snaps to the nearest supported rate in `SAMPLE_RATES_KHZ`.
+pub fn snap_sample_rate(khz: u16) -> u16 {
+    let mut best = 48;
+    for r in SAMPLE_RATES_KHZ {
+        if r.abs_diff(khz) < khz.abs_diff(best) {
+            best = r;
+        }
+    }
+    best
+}
+
+/// Opus bandwidth to force for a sample rate, or `None` to let Opus choose.
+pub fn forced_bandwidth(sample_rate_khz: u16, fullband: bool) -> Option<usize> {
+    match sample_rate_khz {
+        8 => Some(opus::OPUS_BANDWIDTH_NARROWBAND),
+        16 => Some(opus::OPUS_BANDWIDTH_WIDEBAND),
+        24 => Some(opus::OPUS_BANDWIDTH_SUPERWIDEBAND),
+        _ if fullband => Some(opus::OPUS_BANDWIDTH_FULLBAND),
+        _ => None,
+    }
+}
+
+/// Runtime audio & overlay UI settings persisted in `purify.ini`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StereoConfig {
+    pub enabled: bool,
+    /// Built-in microphone volume boost/cut in dB (-12..=+30, default 0 dB).
+    pub gain_db: i16,
+    /// Opus bitrate in kbps (32..=510).
+    pub bitrate_kbps: u16,
+    /// Effective Opus sample rate in kHz (one of `SAMPLE_RATES_KHZ`).
+    pub sample_rate_khz: u16,
+    /// Force Constant Bitrate (`OPUS_SET_VBR = 0`).
+    pub cbr: bool,
+    /// Force CELT-only mode (`OPUS_SET_FORCE_MODE = 1002`).
+    pub force_celt: bool,
+    /// Hint music signal (`OPUS_SET_SIGNAL = 3002`).
+    pub music_signal: bool,
+    /// Force 20 kHz fullband (`OPUS_SET_MAX_BANDWIDTH = 1105`, `OPUS_SET_BANDWIDTH = 1105`).
+    pub fullband: bool,
+    /// Disable Opus DTX so quiet stereo audio doesn't cut out (`OPUS_SET_DTX = 0`).
+    pub disable_dtx: bool,
+    /// Opus encoder complexity 0..=10 (10 = maximum psychoacoustic precision).
+    pub complexity: u8,
+    /// PCM input bit-depth hint 8..=24 (24 = full f32 dynamic range).
+    pub lsb_depth: u8,
+    /// Restore raw stereo PCM if APM/Krisp collapses L/R separation to dual-mono.
+    pub apm_stereo_guard: bool,
+    /// Enable the native docked overlay UI inside Discord Phoenix.
+    pub ui_enabled: bool,
+    /// Start the overlay UI collapsed to a compact status pill.
+    pub ui_minimized: bool,
+    /// Dock offset relative to Discord Phoenix client bottom-left (pixels at 96 DPI).
+    pub ui_offset_x: i32,
+    pub ui_offset_y: i32,
+    /// Log periodic per-frame PCM/Opus diagnostics every ~3s.
+    pub verbose_stats: bool,
+}
+
+impl Default for StereoConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            gain_db: 0,
+            bitrate_kbps: opus::MAX_BITRATE_KBPS,
+            sample_rate_khz: 48,
+            cbr: true,
+            force_celt: true,
+            music_signal: true,
+            fullband: true,
+            disable_dtx: true,
+            complexity: 10,
+            lsb_depth: 24,
+            apm_stereo_guard: true,
+            ui_enabled: true,
+            ui_minimized: true,
+            ui_offset_x: 12,
+            ui_offset_y: 86,
+            verbose_stats: false,
+        }
+    }
+}
+
+impl StereoConfig {
+    pub fn to_ini(&self) -> String {
+        format!(
+            "# Purify stereo configuration\n\
+             # bitrate_kbps: 32..510 | sample_rate_khz: 8, 16, 24 or 48\n\
+             enabled={}\n\
+             gain_db={}\n\
+             bitrate_kbps={}\n\
+             sample_rate_khz={}\n\
+             cbr={}\n\
+             force_celt={}\n\
+             music_signal={}\n\
+             fullband={}\n\
+             disable_dtx={}\n\
+             complexity={}\n\
+             lsb_depth={}\n\
+             apm_stereo_guard={}\n\
+             ui_enabled={}\n\
+             ui_minimized={}\n\
+             ui_offset_x={}\n\
+             ui_offset_y={}\n\
+             verbose_stats={}\n",
+            self.enabled,
+            self.gain_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB),
+            self.bitrate_kbps.clamp(opus::MIN_BITRATE_KBPS, opus::MAX_BITRATE_KBPS),
+            snap_sample_rate(self.sample_rate_khz),
+            self.cbr,
+            self.force_celt,
+            self.music_signal,
+            self.fullband,
+            self.disable_dtx,
+            self.complexity,
+            self.lsb_depth,
+            self.apm_stereo_guard,
+            self.ui_enabled,
+            self.ui_minimized,
+            self.ui_offset_x,
+            self.ui_offset_y,
+            self.verbose_stats,
+        )
+    }
+
+    pub fn from_ini(text: &str) -> Self {
+        let mut cfg = Self::default();
+        for raw_line in text.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                let key = k.trim();
+                let val = v.trim();
+                let as_bool = matches!(val, "1" | "true" | "yes" | "on");
+                match key {
+                    "enabled" => cfg.enabled = as_bool,
+                    "gain_db" => {
+                        if let Ok(n) = val.parse::<i16>() {
+                            cfg.gain_db = n.clamp(MIN_GAIN_DB, MAX_GAIN_DB);
+                        }
+                    }
+                    "bitrate_kbps" => {
+                        if let Ok(n) = val.parse::<u16>() {
+                            cfg.bitrate_kbps =
+                                n.clamp(opus::MIN_BITRATE_KBPS, opus::MAX_BITRATE_KBPS);
+                        }
+                    }
+                    "sample_rate_khz" => {
+                        if let Ok(n) = val.parse::<u16>() {
+                            cfg.sample_rate_khz = snap_sample_rate(n);
+                        }
+                    }
+                    "cbr" => cfg.cbr = as_bool,
+                    "force_celt" => cfg.force_celt = as_bool,
+                    "music_signal" => cfg.music_signal = as_bool,
+                    "fullband" => cfg.fullband = as_bool,
+                    "disable_dtx" => cfg.disable_dtx = as_bool,
+                    "complexity" => {
+                        if let Ok(n) = val.parse::<u8>() {
+                            cfg.complexity = n.min(10);
+                        }
+                    }
+                    "lsb_depth" => {
+                        if let Ok(n) = val.parse::<u8>() {
+                            cfg.lsb_depth = n.clamp(8, 24);
+                        }
+                    }
+                    "apm_stereo_guard" => cfg.apm_stereo_guard = as_bool,
+                    "ui_enabled" => cfg.ui_enabled = as_bool,
+                    "ui_minimized" => cfg.ui_minimized = as_bool,
+                    "ui_offset_x" => {
+                        if let Ok(n) = val.parse::<i32>() {
+                            cfg.ui_offset_x = n;
+                        }
+                    }
+                    "ui_offset_y" => {
+                        if let Ok(n) = val.parse::<i32>() {
+                            cfg.ui_offset_y = n;
+                        }
+                    }
+                    "verbose_stats" => cfg.verbose_stats = as_bool,
+                    _ => {}
+                }
+            }
+        }
+        cfg
+    }
+}
+
+/// Scans `haystack` for all offsets matching `pattern` (`None` = wildcard).
+///
+/// Uses the longest concrete byte run (up to 4 bytes packed into a `u32`, or a rare
+/// 1-byte anchor) to scan multi-hundred-MB `.text` sections quickly.
+pub fn scan_aob(haystack: &[u8], pattern: &[Option<u8>]) -> Vec<usize> {
+    let plen = pattern.len();
+    if plen == 0 || haystack.len() < plen {
+        return Vec::new();
+    }
+
+    // Find the longest contiguous concrete run inside `pattern`.
+    let mut best_start = 0usize;
+    let mut best_len = 0usize;
+    let mut cur_start = 0usize;
+    let mut cur_len = 0usize;
+    for (idx, b) in pattern.iter().enumerate() {
+        if b.is_some() {
+            if cur_len == 0 {
+                cur_start = idx;
+            }
+            cur_len += 1;
+            if cur_len > best_len {
+                best_start = cur_start;
+                best_len = cur_len;
+            }
+        } else {
+            cur_len = 0;
+        }
+    }
+    if best_len == 0 {
+        return Vec::new();
+    }
+
+    let max_start = haystack.len() - plen;
+    let mut hits = Vec::new();
+
+    if best_len >= 4 {
+        // Pack 4 concrete bytes into a u32 for fast unaligned scanning.
+        let needle = u32::from_ne_bytes([
+            pattern[best_start].unwrap(),
+            pattern[best_start + 1].unwrap(),
+            pattern[best_start + 2].unwrap(),
+            pattern[best_start + 3].unwrap(),
+        ]);
+        let mut i = 0usize;
+        while i <= max_start {
+            let off = i + best_start;
+            let word = u32::from_ne_bytes([
+                haystack[off],
+                haystack[off + 1],
+                haystack[off + 2],
+                haystack[off + 3],
+            ]);
+            if word == needle {
+                let mut matched = true;
+                for (k, pat_b) in pattern.iter().enumerate() {
+                    if let Some(b) = *pat_b {
+                        if haystack[i + k] != b {
+                            matched = false;
+                            break;
+                        }
+                    }
+                }
+                if matched {
+                    hits.push(i);
+                }
+            }
+            i += 1;
+        }
+    } else {
+        let anchor_byte = pattern[best_start].unwrap();
+        let mut i = 0usize;
+        while i <= max_start {
+            if haystack[i + best_start] == anchor_byte {
+                let mut matched = true;
+                for (k, pat_b) in pattern.iter().enumerate() {
+                    if let Some(b) = *pat_b {
+                        if haystack[i + k] != b {
+                            matched = false;
+                            break;
+                        }
+                    }
+                }
+                if matched {
+                    hits.push(i);
+                }
+            }
+            i += 1;
+        }
+    }
+    hits
+}
+
+/// Minimal PE64 section descriptor parsed from either a disk image or loaded module.
+#[derive(Clone, Copy, Debug)]
+pub struct TextSection {
+    pub rva: usize,
+    pub virtual_size: usize,
+    pub raw_offset: usize,
+    pub raw_size: usize,
+    pub image_base: u64,
+}
+
+/// Parses the `.text` section from a PE64 header buffer (at least 4096 bytes).
+pub fn parse_pe64_text(header: &[u8]) -> Option<TextSection> {
+    if header.len() < 0x100 || &header[0..2] != b"MZ" {
+        return None;
+    }
+    let pe_off = u32::from_le_bytes(header[0x3C..0x40].try_into().ok()?) as usize;
+    if pe_off + 24 > header.len() || &header[pe_off..pe_off + 4] != b"PE\0\0" {
+        return None;
+    }
+    let coff = pe_off + 4;
+    let num_sections = u16::from_le_bytes(header[coff + 2..coff + 4].try_into().ok()?) as usize;
+    let opt_size = u16::from_le_bytes(header[coff + 16..coff + 18].try_into().ok()?) as usize;
+    let opt = coff + 20;
+    if opt + opt_size > header.len() || opt_size < 112 {
+        return None;
+    }
+    let magic = u16::from_le_bytes(header[opt..opt + 2].try_into().ok()?);
+    if magic != 0x20B {
+        return None; // Not PE32+ (x64)
+    }
+    let image_base = u64::from_le_bytes(header[opt + 24..opt + 32].try_into().ok()?);
+    let sec_table = opt + opt_size;
+    if sec_table + num_sections * 40 > header.len() {
+        return None;
+    }
+    for i in 0..num_sections {
+        let s = sec_table + i * 40;
+        let name = &header[s..s + 8];
+        if name.starts_with(b".text\0") || name == b".text\0\0\0" {
+            let virtual_size = u32::from_le_bytes(header[s + 8..s + 12].try_into().ok()?) as usize;
+            let rva = u32::from_le_bytes(header[s + 12..s + 16].try_into().ok()?) as usize;
+            let raw_size = u32::from_le_bytes(header[s + 16..s + 20].try_into().ok()?) as usize;
+            let raw_offset = u32::from_le_bytes(header[s + 20..s + 24].try_into().ok()?) as usize;
+            return Some(TextSection {
+                rva,
+                virtual_size,
+                raw_offset,
+                raw_size,
+                image_base,
+            });
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_ini_round_trip() {
+        let cfg = StereoConfig {
+            enabled: true,
+            gain_db: 12,
+            bitrate_kbps: 192,
+            sample_rate_khz: 24,
+            cbr: false,
+            force_celt: true,
+            music_signal: false,
+            fullband: true,
+            disable_dtx: false,
+            complexity: 9,
+            lsb_depth: 24,
+            apm_stereo_guard: false,
+            ui_enabled: true,
+            ui_minimized: false,
+            ui_offset_x: 42,
+            ui_offset_y: 120,
+            verbose_stats: true,
+        };
+        let parsed = StereoConfig::from_ini(&cfg.to_ini());
+        assert_eq!(parsed, cfg);
+    }
+
+    #[test]
+    fn bitrate_and_sample_rate_limits() {
+        let cfg = StereoConfig::from_ini("bitrate_kbps=2000\nsample_rate_khz=192\n");
+        assert_eq!((cfg.bitrate_kbps, cfg.sample_rate_khz), (510, 48));
+        let cfg = StereoConfig::from_ini("bitrate_kbps=1\nsample_rate_khz=17\n");
+        assert_eq!((cfg.bitrate_kbps, cfg.sample_rate_khz), (32, 16));
+        // Files written before these keys existed keep the old behaviour.
+        let cfg = StereoConfig::from_ini("enabled=true\n");
+        assert_eq!((cfg.bitrate_kbps, cfg.sample_rate_khz), (510, 48));
+        assert_eq!(forced_bandwidth(48, true), Some(1105));
+        assert_eq!(forced_bandwidth(48, false), None);
+        assert_eq!(forced_bandwidth(8, false), Some(1101));
+    }
+
+    #[test]
+    fn aob_scan_wildcards() {
+        let data = [0x10, 0x20, 0x30, 0xAA, 0x40, 0x50, 0x20, 0x30, 0xBB, 0x40];
+        let pat = [Some(0x20), Some(0x30), None, Some(0x40)];
+        assert_eq!(scan_aob(&data, &pat), vec![1, 6]);
+    }
+
+    #[test]
+    fn prologue_stolen_len_decoder() {
+        // 19B prologue: push rbp..rbx (12B) + sub rsp, 0x208 (7B)
+        let p19 = [
+            0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
+            0x48, 0x81, 0xEC, 0x08, 0x02, 0x00, 0x00, 0x90,
+        ];
+        assert_eq!(calc_stolen_len(&p19), Some(19));
+
+        // 15B prologue: mov [rsp+0x10], edx (4) + mov r11, rsp (3) + mov [r11+0x18], r8 (4) + mov [r11+0x20], r9 (4)
+        let p15 = [
+            0x89, 0x54, 0x24, 0x10, 0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43, 0x18, 0x4D, 0x89, 0x4B,
+            0x20, 0x53,
+        ];
+        assert_eq!(calc_stolen_len(&p15), Some(15));
+
+        // RIP-relative mov rax, [rip+0x1234] must be rejected
+        let rip_rel = [0x48, 0x8B, 0x05, 0x34, 0x12, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90];
+        assert_eq!(calc_stolen_len(&rip_rel), None);
+
+        // 14B Phoenix 2.0 opus_encoder_ctl prologue
+        let p14 = [
+            0x89, 0x54, 0x24, 0x10, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x4C, 0x89, 0x4C, 0x24, 0x20,
+            0x53,
+        ];
+        assert_eq!(calc_stolen_len(&p14), Some(14));
+
+        // 17B Phoenix 2.0 VoiceProcessingStage::configure prologue
+        let p17 = [
+            0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xB0,
+            0x01, 0x00, 0x00, 0x90,
+        ];
+        assert_eq!(calc_stolen_len(&p17), Some(17));
+    }
+
+    #[test]
+    fn fast_subslice_matches_edge_cases() {
+        let hay = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+        assert_eq!(find_subslice(&hay, &[0x01, 0x02, 0x03, 0x04]), Some(0));
+        assert_eq!(find_subslice(&hay, &[0x05, 0x06, 0x07, 0x08]), Some(4));
+        assert_eq!(find_subslice(&hay, &[0x03, 0x04, 0x05, 0x06, 0x07]), Some(2));
+        assert_eq!(find_subslice(&hay, &[0x06, 0x07, 0x08]), Some(5));
+        assert_eq!(find_subslice(&hay, &[0x09, 0x0A, 0x0B, 0x0C]), None);
+    }
+}

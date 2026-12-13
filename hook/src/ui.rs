@@ -1390,7 +1390,6 @@ impl UiState {
         );
 
         // Footer
-        self.text("Alt+Shift+S to toggle", PAD_L, 180, 560, small, COL_LABEL, Align::Left);
         self.text(BRAND, 180, PAD_R, 560, small, COL_LABEL, Align::Right);
     }
 

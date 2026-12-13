@@ -209,7 +209,8 @@ Purify is not made or supported by Discord. Use it at your own risk.
 Thanks to [99f9](https://github.com/99f9) for [PhoenixStereo](https://github.com/99f9/PhoenixStereo), the original
 project that Purify is built on.
 
-Thanks to [BlueBee](https://github.com/1BlueBee) for helping with the changes and the development of Purify.
+Thanks to [BlueBee](https://github.com/1BlueBee) for helping with the changes and the development of Purify, and for
+testing it with Sunbird.
 
 Purify is released under the [MIT license](LICENSE). The original project's license is in
 [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.txt).

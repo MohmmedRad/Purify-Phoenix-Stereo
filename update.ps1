@@ -1,28 +1,3 @@
-<#
-.SYNOPSIS
-    Updates Purify stereo directly from GitHub Releases (https://github.com/MohmmedRad/Purify-Phoenix-Stereo).
-
-.DESCRIPTION
-    Checks https://github.com/MohmmedRad/Purify-Phoenix-Stereo for the latest release, downloads the Windows x64
-    release archive, replaces Purify.exe and purify_hook.dll in %LocalAppData%\Purify
-    while preserving your saved purify.ini settings, and restarts the silent background watcher.
-
-.EXAMPLE
-    .\update.ps1
-    Checks GitHub and updates to the latest release if a newer version is available.
-
-.EXAMPLE
-    .\update.ps1 -CheckOnly
-    Only checks for a newer version without modifying anything.
-
-.EXAMPLE
-    .\update.ps1 -Force -RestartDiscord
-    Re-downloads the latest release and automatically restarts Discord Phoenix if the old DLL is loaded.
-
-.EXAMPLE
-    .\update.ps1 -Tag v1.1.0
-    Updates directly to a specific GitHub release tag.
-#>
 [CmdletBinding()]
 param(
     [switch]$Force,
@@ -35,13 +10,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Update the copy this script sits next to, otherwise the default install folder.
-# ($PSScriptRoot is still empty inside param() on Windows PowerShell 5.1.)
 if (-not $InstallDir) {
     $InstallDir = if (Test-Path (Join-Path $PSScriptRoot "Purify.exe")) { $PSScriptRoot } else { Join-Path $env:LOCALAPPDATA "Purify" }
 }
 
-# Ensure TLS 1.2 works on Windows PowerShell 5.1
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch { }
@@ -140,7 +112,6 @@ if ($currentTag) {
     Write-Host "  Installed version : (not installed / unknown)" -ForegroundColor DarkGray
 }
 
-# 1. Query GitHub Releases API
 $endpoint = if ($Tag) { "$ApiBase/tags/$Tag" } else { "$ApiBase/latest" }
 Write-Step "Checking GitHub Releases ($endpoint)..."
 
@@ -169,7 +140,6 @@ if ($release.html_url) {
 }
 Write-Host ""
 
-# 2. Compare versions
 $curVer = Parse-SemVer $currentTag
 $latVer = Parse-SemVer $latestTag
 $isNewer = $true
@@ -194,7 +164,6 @@ if ($CheckOnly) {
     exit 0
 }
 
-# 3. Pick release zip asset (or direct exe/dll assets)
 $assets = @($release.assets)
 $zipAsset = $assets | Where-Object { $_.name -match "\.zip$" } | Sort-Object {
     if ($_.name -match "win64|x64|windows") { 0 } else { 1 }
@@ -211,7 +180,6 @@ if (-not $zipAsset -and (-not ($exeAsset -and $dllAsset))) {
     exit 1
 }
 
-# 4. Download & stage into temp directory
 $tempRoot = Join-Path $env:TEMP ("purify-update-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $stageDir = Join-Path $tempRoot "stage"
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
@@ -239,7 +207,6 @@ try {
         exit 1
     }
 
-    # 5. Stop watcher & replace binaries (preserving purify.ini)
     Stop-Watcher
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
@@ -296,7 +263,6 @@ try {
 
     Write-Ok "Updated Purify stereo to $latestTag in $InstallDir (settings preserved)."
 
-    # 6. Relaunch silent background watcher
     Start-Process -FilePath $destExe -WorkingDirectory $InstallDir
     Start-Sleep -Milliseconds 400
     Write-Ok "Started updated background watcher silently."

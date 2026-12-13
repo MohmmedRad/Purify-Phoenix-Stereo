@@ -1,8 +1,3 @@
-//! Zero-dependency GitHub release update checker via Windows `winhttp.dll`.
-//!
-//! Checks `https://api.github.com/repos/MohmmedRad/Purify-Phoenix-Stereo/releases/latest`
-//! (with redirect fallback on `github.com/.../releases/latest` if API rate-limited).
-
 use core::ffi::c_void;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -13,11 +8,8 @@ pub const GITHUB_RELEASES_URL: &str = "https://github.com/MohmmedRad/Purify-Phoe
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateImportance {
-    /// Mandatory update (`{critical}`): user must update to continue using Purify stereo.
     Critical,
-    /// Recommended update (`{recommended}`, default): shown in UI with option to continue.
     Recommended,
-    /// Minor/early hotfix (`{hotfix}`): completely silent in UI; still available via `update.ps1` / `--check-update`.
     Hotfix,
 }
 
@@ -33,15 +25,10 @@ impl UpdateImportance {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateInfo {
-    /// Currently running version (e.g. `"v1.1.1"`).
     pub current_version: String,
-    /// Latest GitHub release tag (e.g. `"v1.2.0"`).
     pub latest_version: String,
-    /// Direct URL to the GitHub release page.
     pub release_url: String,
-    /// Optional short message extracted from `[...]` in the GitHub release description.
     pub message: Option<String>,
-    /// Release importance extracted from `{critical}` / `{recommended}` / `{hotfix}`.
     pub importance: UpdateImportance,
 }
 
@@ -53,7 +40,6 @@ pub enum UpdateCheckResult {
     Error(String),
 }
 
-/// Formats a version string consistently with a leading `v` (e.g. `"1.0.0"` -> `"v1.0.0"`).
 pub fn format_tag(v: &str) -> String {
     let trimmed = v.trim();
     if trimmed.starts_with('v') || trimmed.starts_with('V') {
@@ -63,7 +49,6 @@ pub fn format_tag(v: &str) -> String {
     }
 }
 
-/// Parses a semantic version string (`"v1.2.3"`, `"1.2"`, `"v1.2.3-rc1"`) into `(major, minor, patch)`.
 pub fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
     let clean = s.trim().trim_start_matches(['v', 'V']);
     let core = clean.split(['-', '+']).next()?;
@@ -80,7 +65,6 @@ pub fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// Returns `true` if `latest` is strictly newer than `current`.
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
     match (parse_semver(current), parse_semver(latest)) {
         (Some(cur), Some(lat)) => lat > cur,
@@ -88,7 +72,6 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     }
 }
 
-/// Extracts a top-level (or first) JSON string field value for `key` (minimal zero-dep parser).
 fn extract_json_string(json: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\"");
     let mut search_from = 0usize;
@@ -126,17 +109,11 @@ fn extract_json_string(json: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Extracts the first short release announcement wrapped in `[...]` from a GitHub release `body`.
-///
-/// Automatically skips markdown links (`[text](url)`), markdown reference links (`[text][id]`),
-/// and task-list checkboxes (`[ ]`, `[x]`, `[X]`). Whitespace is normalized and long messages
-/// are truncated cleanly at 120 characters.
 pub fn extract_release_message(body: &str) -> Option<String> {
     let bytes = body.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'[' {
-            // Skip image embeds `![alt](url)`
             let is_image = i > 0 && bytes[i - 1] == b'!';
             if let Some(rel_close) = body[i + 1..].find(']') {
                 let close = i + 1 + rel_close;
@@ -172,9 +149,6 @@ pub fn extract_release_message(body: &str) -> Option<String> {
     None
 }
 
-/// Extracts the release importance level from `{critical}`, `{recommended}`, or `{hotfix}`
-/// in a GitHub release `body` (case-insensitive; also accepts `{importance:...}` and `{recommanded}`).
-/// Defaults to `UpdateImportance::Recommended` when no tag is specified.
 pub fn extract_release_importance(body: &str) -> UpdateImportance {
     let bytes = body.as_bytes();
     let mut i = 0usize;
@@ -203,7 +177,6 @@ pub fn extract_release_importance(body: &str) -> UpdateImportance {
     UpdateImportance::Recommended
 }
 
-/// Parses `(tag_name, html_url, optional_bracketed_message, importance)` from a GitHub `/releases/latest` JSON response.
 pub fn parse_github_release_json(
     json: &str,
 ) -> Option<(String, String, Option<String>, UpdateImportance)> {
@@ -223,7 +196,6 @@ pub fn parse_github_release_json(
     Some((tag, url, message, importance))
 }
 
-/// Extracts the release tag from a `https://github.com/<owner>/<repo>/releases/tag/<TAG>` URL.
 pub fn parse_tag_from_redirect_url(url: &str) -> Option<String> {
     let idx = url.find("/releases/tag/")?;
     let tail = &url[idx + "/releases/tag/".len()..];
@@ -234,10 +206,6 @@ pub fn parse_tag_from_redirect_url(url: &str) -> Option<String> {
         Some(tag.to_string())
     }
 }
-
-// ---------------------------------------------------------------------------
-// WinHTTP FFI (zero external crates; built into Windows)
-// ---------------------------------------------------------------------------
 
 #[cfg(windows)]
 mod winhttp {
@@ -469,7 +437,6 @@ fn https_get(
         );
     }
 
-    // Optional Location header (for redirect fallback)
     let mut loc_buf = [0u16; 512];
     let mut loc_bytes = (loc_buf.len() * 2) as DWORD;
     let loc_ok = unsafe {
@@ -492,7 +459,6 @@ fn https_get(
 
     let mut body_bytes = Vec::new();
     if read_body {
-        // Cap response read at 256 KB to keep memory bounded
         while body_bytes.len() < 256 * 1024 {
             let mut avail: DWORD = 0;
             if unsafe { WinHttpQueryDataAvailable(req, &mut avail) } == FALSE || avail == 0 {
@@ -530,7 +496,6 @@ fn https_get(
     })
 }
 
-/// Checks GitHub (`https://github.com/MohmmedRad/Purify-Phoenix-Stereo`) for a newer release than `current`.
 #[cfg(windows)]
 pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
     let api_path = format!("/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
@@ -544,7 +509,6 @@ pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
             },
             Ok(resp) if resp.status == 404 => return UpdateCheckResult::NoReleaseYet,
             Ok(_) | Err(_) => {
-                // Fallback: check github.com /releases/latest 302 redirect (no API rate limits)
                 let web_path = format!("/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
                 match https_get("github.com", &web_path, None, false, false) {
                     Ok(resp) if (300..400).contains(&resp.status) => {
@@ -583,7 +547,6 @@ pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
     }
 }
 
-/// Checks GitHub for a newer release than the compiled `APP_VERSION`.
 #[cfg(windows)]
 pub fn check_for_update() -> UpdateCheckResult {
     check_for_update_against(APP_VERSION)
@@ -660,18 +623,15 @@ mod tests {
 
     #[test]
     fn release_message_pattern_filtering() {
-        // Skips checkboxes and markdown links to find the real [message]
         let body = "- [x] Done\n- [ ] Todo\nSee [website](https://example.com) and ![img](a.png)\n[Lock-free audio & Phoenix 2.0 support]";
         assert_eq!(
             extract_release_message(body).as_deref(),
             Some("Lock-free audio & Phoenix 2.0 support")
         );
 
-        // No bracketed message -> None
         let plain = "Just normal release notes with [a link](https://example.com) and [x] task.";
         assert_eq!(extract_release_message(plain), None);
 
-        // Long message truncates cleanly to <= 120 chars
         let long = format!("[{}]", "A".repeat(150));
         let extracted = extract_release_message(&long).unwrap();
         assert_eq!(extracted.len(), 120);

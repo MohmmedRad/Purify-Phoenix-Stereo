@@ -2,7 +2,6 @@
 setlocal
 title Purify stereo - Installer
 
-:: Auto-elevate to Administrator if not already running elevated
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     set "SELF=%~f0"

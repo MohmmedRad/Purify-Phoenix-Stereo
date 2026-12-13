@@ -1,11 +1,3 @@
-//! Native docked overlay UI for `purify_hook.dll`.
-//!
-//! Runs on a dedicated Win32 GUI thread inside `Discord.exe` as a non-activating layered popup
-//! owned by Discord Phoenix's main window (`GWLP_HWNDPARENT`):
-//!   - Flat dark panel with antialiased shapes and rounded, per-pixel-alpha corners
-//!   - Live L/R meters plus bitrate, sample rate, complexity and volume sliders
-//!   - Click the header to collapse to a one-line card, or hide it via `Alt+Shift+S`
-
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -18,10 +10,6 @@ use purify_shared::{
 };
 
 use crate::win32::*;
-
-// ---------------------------------------------------------------------------
-// Public interface & telemetry snapshot
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Default)]
 pub struct TelemetrySnapshot {
@@ -77,16 +65,11 @@ pub fn stop_ui_thread() {
     UI_RUNNING.store(false, Ordering::Release);
 }
 
-// ---------------------------------------------------------------------------
-// Palette & geometry (logical 96-DPI px, measured from the design)
-// ---------------------------------------------------------------------------
-
 const CLASS_NAME: &str = "PurifyOverlayWnd";
 const TIMER_SYNC: usize = 1;
 const TIMER_TELEMETRY: usize = 2;
-const HOTKEY_TOGGLE_ID: i32 = 0x5354; // Alt+Shift+S
+const HOTKEY_TOGGLE_ID: i32 = 0x5354;
 
-/// Name shown in the menu. Set `STEREO_BRAND` when building to make a copy under another name.
 const BRAND: &str = match option_env!("STEREO_BRAND") {
     Some(name) => name,
     None => "Purify",
@@ -141,7 +124,6 @@ const COL_SWITCH_OFF: COLORREF = rgb(0x36, 0x37, 0x39);
 const COL_KNOB_OFF: COLORREF = rgb(0x73, 0x73, 0x75);
 const COL_WHITE: COLORREF = rgb(0xFF, 0xFF, 0xFF);
 
-/// Volume slider colour: gray at 0 dB and below, accent when boosted, red at the top.
 fn gain_color(db: i16) -> COLORREF {
     if db <= 0 {
         COL_FILL_IDLE
@@ -150,7 +132,6 @@ fn gain_color(db: i16) -> COLORREF {
     }
 }
 
-/// Level meter colour: gray when quiet, accent at speaking level, red near full scale.
 fn meter_color(level: f32) -> COLORREF {
     if level < 0.6 {
         mix(COL_METER_IDLE, COL_ACCENT, (level - 0.2) / 0.25)
@@ -167,10 +148,6 @@ fn mix(a: COLORREF, b: COLORREF, t: f32) -> COLORREF {
     };
     ch(0) | ch(8) | ch(16)
 }
-
-// ---------------------------------------------------------------------------
-// Sliders
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Slider {
@@ -207,7 +184,6 @@ impl Slider {
         }
     }
 
-    /// Thumb position, 0.0 ..= 1.0. Volume keeps 0 dB in the exact middle.
     fn position(self, cfg: &StereoConfig) -> f32 {
         let p = match self {
             Slider::Bitrate => {
@@ -289,7 +265,6 @@ fn rate_index(khz: u16) -> usize {
         .unwrap_or(SAMPLE_RATES_KHZ.len() - 1)
 }
 
-/// Fullband only exists at 48 kHz, so the switch follows the slider.
 fn set_rate_index(cfg: &mut StereoConfig, idx: usize) {
     let khz = SAMPLE_RATES_KHZ[idx];
     if cfg.sample_rate_khz != khz {
@@ -297,10 +272,6 @@ fn set_rate_index(cfg: &mut StereoConfig, idx: usize) {
         cfg.fullband = khz == 48;
     }
 }
-
-// ---------------------------------------------------------------------------
-// Hit-testing & UI state
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HitZone {
@@ -330,12 +301,9 @@ enum Align {
     Right,
 }
 
-/// Glyphs are drawn this many times larger and averaged down. GDI snaps small text to whole
-/// pixels, which makes it wider and rougher than the design.
 const TEXT_SS: i32 = 8;
 const TEXT_GAMMA: f32 = 0.72;
 
-/// Coverage of one rendered string; `baseline` is the row the text sits on.
 struct TextMask {
     w: i32,
     h: i32,
@@ -390,7 +358,6 @@ impl Fonts {
         }
     }
 
-    /// Renders `text` oversized in white on black and averages it into a coverage mask.
     fn rasterize(&self, text: &str, font: Font) -> TextMask {
         let empty = TextMask { w: 0, h: 0, baseline: 0, cov: Vec::new() };
         let wtext: Vec<u16> = text.encode_utf16().collect();
@@ -407,7 +374,6 @@ impl Fonts {
             GetTextMetricsW(big.dc, &mut tm);
             SelectObject(big.dc, old);
 
-            // One spare output pixel per side for overhang; the baseline lands on a pixel edge.
             let baseline = (tm.tmAscent + TEXT_SS - 1) / TEXT_SS;
             let w = (size.cx + TEXT_SS - 1) / TEXT_SS + 2;
             let h = baseline + (tm.tmDescent + TEXT_SS - 1) / TEXT_SS;
@@ -447,8 +413,6 @@ impl Fonts {
     }
 }
 
-/// Persistent 32-bit canvas reused across repaints. Shapes are rasterised with antialiased edges
-/// straight into the pixels; GDI only supplies the glyphs.
 struct Canvas {
     dc: HDC,
     bmp: HBITMAP,
@@ -478,7 +442,7 @@ impl Canvas {
         let bmi = BITMAPINFOHEADER {
             biSize: core::mem::size_of::<BITMAPINFOHEADER>() as DWORD,
             biWidth: w,
-            biHeight: -h, // top-down
+            biHeight: -h,
             biPlanes: 1,
             biBitCount: 32,
             biCompression: 0,
@@ -535,7 +499,6 @@ impl Canvas {
         self.pixels().fill(dib_color(color));
     }
 
-    /// Filled rounded rectangle with antialiased edges.
     fn round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: COLORREF) {
         let (cw, ch) = (self.w, self.h);
         let src = dib_color(color);
@@ -556,7 +519,6 @@ impl Canvas {
         }
     }
 
-    /// Fills an 18x18 icon given as an inside test in icon units, scaled by `f`.
     fn icon(&mut self, x: f32, y: f32, f: f32, color: COLORREF, inside: fn(f32, f32) -> bool) {
         const SS: i32 = 6;
         let (cw, ch) = (self.w, self.h);
@@ -588,7 +550,6 @@ impl Canvas {
                 let cov = mask.cov[(my * mask.w + mx) as usize];
                 let (tx, ty) = (x + mx, y + my);
                 if cov > 0 && (0..cw).contains(&tx) && (0..ch).contains(&ty) {
-                    // Light text on a dark background needs a slight lift to keep its weight.
                     let a = (cov as f32 / 255.0).powf(TEXT_GAMMA);
                     let p = &mut px[(ty * cw + tx) as usize];
                     *p = blend(*p, src, a);
@@ -597,7 +558,6 @@ impl Canvas {
         }
     }
 
-    /// Makes the canvas opaque except outside the rounded window corners (premultiplied alpha).
     fn mask_corners(&mut self, radius: f32) {
         let (w, h) = (self.w, self.h);
         let r = radius.ceil() as i32;
@@ -618,13 +578,11 @@ impl Canvas {
     }
 }
 
-/// Speaker with two sound waves on an 18x18 grid, symmetric around y = 9.
 fn in_speaker(x: f32, y: f32) -> bool {
     const HALF_STROKE: f32 = 0.9;
     let dy = (y - 9.0).abs();
     let near = |px: f32, py: f32| (x - px).hypot(dy - py) <= HALF_STROKE;
 
-    // Cone: box from x=2 to 4.5, flaring to x=8.5, with a rounded outline.
     let seg = |ax: f32, ay: f32, bx: f32, by: f32| {
         let (vx, vy) = (bx - ax, by - ay);
         let t = (((x - ax) * vx + (dy - ay) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
@@ -640,7 +598,6 @@ fn in_speaker(x: f32, y: f32) -> bool {
         return true;
     }
 
-    // Waves: quarter arcs (centre x, radius, end point) with round caps.
     [(9.05, 3.5, 11.5, 2.5), (8.9, 7.0, 13.8, 5.0)]
         .into_iter()
         .any(|(cx, r, ex, ey): (f32, f32, f32, f32)| {
@@ -650,7 +607,6 @@ fn in_speaker(x: f32, y: f32) -> bool {
         })
 }
 
-/// COLORREF (0x00BBGGRR) -> DIB pixel (0x00RRGGBB).
 #[inline]
 fn dib_color(c: COLORREF) -> u32 {
     ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
@@ -665,7 +621,6 @@ fn blend(dst: u32, src: u32, a: f32) -> u32 {
     ch(0) | ch(8) | ch(16)
 }
 
-/// How much of pixel `(px, py)` lies inside the rounded rectangle, 0.0 ..= 1.0.
 #[inline]
 fn coverage(px: i32, py: i32, x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
     let r = radius.min(w / 2.0).min(h / 2.0);
@@ -841,7 +796,6 @@ impl UiState {
             return HitZone::Toggle(((ly - TOGGLE_Y0) / ROW_H) as usize);
         }
         if let Some(s) = self.slider_row(ly) {
-            // Only the track grabs the thumb; the label row above it stays inert.
             return if (ly - DIV_SLIDERS) % SLIDER_H >= 22 { HitZone::Slider(s) } else { HitZone::None };
         }
         if (DIV_APM + 1..DIV_FOOTER).contains(&ly) {
@@ -856,7 +810,6 @@ impl UiState {
             .then(|| SLIDERS[((ly - DIV_SLIDERS) / SLIDER_H) as usize])
     }
 
-    /// Moves a slider to the cursor. Volume previews live; the rest applies when the drag ends.
     fn drag_slider(&mut self, slider: Slider, lx: i32) {
         let before = self.cfg.clone();
         slider.set_position(&mut self.cfg, (lx as f32 - 18.0) / 224.0);
@@ -906,7 +859,6 @@ impl UiState {
             return;
         }
 
-        // Per-monitor DPI tracking: rebuild fonts cleanly if Discord moves across DPI monitors.
         let owner_dpi = unsafe { get_window_dpi(self.owner) };
         let mut dpi_changed = false;
         if owner_dpi != self.dpi {
@@ -981,7 +933,6 @@ impl UiState {
                     win_h,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
-                // Draw before showing so the window never appears with a stale frame.
                 self.redraw();
                 if !self.shown {
                     ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -993,7 +944,6 @@ impl UiState {
     }
 
     unsafe fn update_telemetry(&mut self) {
-        // Pick up async GitHub update result as soon as it arrives without mutating saved ui_minimized.
         if self.update_info.is_none() {
             if let Some(info) = crate::available_update() {
                 let is_crit = info.importance == UpdateImportance::Critical;
@@ -1023,7 +973,6 @@ impl UiState {
         let snap = crate::read_telemetry();
         self.telemetry = snap;
 
-        // Auto-clear "Rejoin voice channel to apply" banner once a new OpusEncoder is created.
         if snap.encoder_epoch != self.last_encoder_epoch {
             self.last_encoder_epoch = snap.encoder_epoch;
             if self.master_dirty {
@@ -1150,11 +1099,6 @@ impl UiState {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Painting
-    // -----------------------------------------------------------------------
-
-    /// Renders the current state and pushes it to the layered window.
     unsafe fn redraw(&mut self) {
         let (w, h) = self.desired_size();
         if !unsafe { self.render(w, h) } {
@@ -1210,7 +1154,6 @@ impl UiState {
         true
     }
 
-    /// Rounded rectangle in logical pixels.
     fn rr(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: COLORREF) {
         let f = self.dpi as f32 / 96.0;
         self.canvas
@@ -1223,7 +1166,6 @@ impl UiState {
         self.canvas.round_rect(0.0, y, w, line, 0.0, COL_LINE);
     }
 
-    /// Single line of text whose capitals are centred on the logical row `cy`.
     fn text(&mut self, text: &str, l: i32, r: i32, cy: i32, font: Font, color: COLORREF, align: Align) {
         let (left, right, mid) = (self.s(l), self.s(r), self.s(cy));
         if self.text_cache.len() > 256 {
@@ -1234,7 +1176,6 @@ impl UiState {
             .text_cache
             .entry((font, text.to_string()))
             .or_insert_with(|| fonts.rasterize(text, font));
-        // The mask carries one blank pixel on each side.
         let x = match align {
             Align::Left => left - 1,
             Align::Right => right - mask.w + 1,
@@ -1250,7 +1191,6 @@ impl UiState {
         self.canvas.draw_mask(mask, x, mid + cap_half - mask.baseline, color);
     }
 
-    /// Greedy word wrap, at most `max_lines` lines 15 px apart.
     fn paragraph(&mut self, text: &str, mut cy: i32, max_lines: usize, color: COLORREF) {
         let max_w = self.s(PAD_R - PAD_L);
         let mut line = String::new();
@@ -1288,7 +1228,6 @@ impl UiState {
         } else {
             COL_ACCENT
         };
-        // Speaker icon; its colour doubles as the status light.
         let f = self.dpi as f32 / 96.0;
         self.canvas.icon(14.0 * f, 12.0 * f, f, status, in_speaker);
         self.text(&title(), TITLE_X, 180, 22, Font::Title, COL_TITLE, Align::Left);
@@ -1309,7 +1248,6 @@ impl UiState {
             self.divider(y);
         }
 
-        // Live stream summary
         let (bitrate, rate) = if self.cfg.enabled {
             (
                 Slider::Bitrate.value_text(&self.cfg),
@@ -1337,7 +1275,6 @@ impl UiState {
             self.text(value, x, x + 80, 73, body, col, Align::Left);
         }
 
-        // Level meters
         for (label, y, level) in [("L", 106, self.meter_l), ("R", 126, self.meter_r)] {
             self.text(label, PAD_L, 30, y + 1, small, COL_LABEL, Align::Left);
             self.rr(31.0, y as f32, 214.0, 3.0, 1.5, COL_LINE);
@@ -1347,7 +1284,6 @@ impl UiState {
             }
         }
 
-        // Switches
         let values = [
             self.cfg.cbr,
             self.cfg.force_celt,
@@ -1362,7 +1298,6 @@ impl UiState {
             self.switch(cy, on, self.hover == HitZone::Toggle(i));
         }
 
-        // Sliders
         for (i, s) in SLIDERS.into_iter().enumerate() {
             let top = DIV_SLIDERS + i as i32 * SLIDER_H;
             self.divider(top);
@@ -1380,7 +1315,6 @@ impl UiState {
             self.rr(cx - 5.0, top as f32 + 27.0, 10.0, 10.0, 5.0, COL_WHITE);
         }
 
-        // APM guard
         self.text("APM stereo guard", PAD_L, 210, 513, body, COL_TEXT, Align::Left);
         self.text("Auto-recover if mono collapse", PAD_L, 210, 530, small, COL_LABEL, Align::Left);
         self.switch(
@@ -1389,7 +1323,6 @@ impl UiState {
             self.hover == HitZone::Toggle(APM_TOGGLE),
         );
 
-        // Footer
         self.text(BRAND, 180, PAD_R, 560, small, COL_LABEL, Align::Right);
     }
 
@@ -1438,10 +1371,6 @@ impl UiState {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Win32 thread & window procedure
-// ---------------------------------------------------------------------------
 
 unsafe extern "system" fn ui_thread_proc(_param: *mut c_void) -> DWORD {
     let hinst = UI_HMODULE.load(Ordering::Acquire) as HINSTANCE;
@@ -1740,10 +1669,6 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Owner discovery & GDI drawing helpers
-// ---------------------------------------------------------------------------
-
 struct EnumCtx {
     pid: DWORD,
     self_hwnd: HWND,
@@ -1897,8 +1822,6 @@ mod tests {
         assert_eq!(meter_color(1.0), COL_RED);
     }
 
-    /// Renders the overlay off-screen. With `UI_PREVIEW_DIR` set, also saves the frames there as
-    /// raw BGRA (`name_WxH.bgra`).
     #[test]
     fn render_previews() {
         let dir = std::env::var("UI_PREVIEW_DIR").ok();

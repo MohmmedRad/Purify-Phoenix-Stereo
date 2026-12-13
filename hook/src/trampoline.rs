@@ -1,8 +1,3 @@
-//! Minimal, thread-safe Win64 inline trampoline hooker.
-//!
-//! Uses a 14-byte `FF 25 00 00 00 00 <u64>` absolute indirect jump that clobbers
-//! zero registers and requires no near-2GB trampoline allocation.
-
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -21,7 +16,6 @@ pub struct InlineHook {
 unsafe impl Send for InlineHook {}
 unsafe impl Sync for InlineHook {}
 
-/// Suspends all other threads in the current process while we atomically patch code pages.
 struct ThreadFreezeGuard {
     handles: Vec<HANDLE>,
 }
@@ -81,7 +75,6 @@ impl Drop for ThreadFreezeGuard {
 
 fn write_abs_jmp(dst: *mut u8, dest_addr: usize) {
     unsafe {
-        // FF 25 00 00 00 00 -> jmp qword ptr [rip + 0]
         *dst.add(0) = 0xFF;
         *dst.add(1) = 0x25;
         *dst.add(2) = 0x00;
@@ -93,10 +86,6 @@ fn write_abs_jmp(dst: *mut u8, dest_addr: usize) {
 }
 
 impl InlineHook {
-    /// Installs an inline hook at `target` redirecting to `detour`.
-    /// Publishes the trampoline address into `orig_slot` *before* patching `target`
-    /// so concurrent callers can never observe a null original function pointer.
-    /// `stolen_len` MUST be >= 14, end on an instruction boundary, and contain no RIP-relative operands.
     pub unsafe fn install(
         target: *mut u8,
         detour: usize,
@@ -107,7 +96,6 @@ impl InlineHook {
             return Err("invalid hook parameters");
         }
 
-        // 1. Allocate and build executable trampoline: [stolen prologue] + [jmp abs target+stolen_len]
         let tramp = unsafe {
             VirtualAlloc(
                 ptr::null_mut(),
@@ -136,10 +124,8 @@ impl InlineHook {
             FlushInstructionCache(GetCurrentProcess(), tramp as *const c_void, 64);
         }
 
-        // Publish trampoline before patching target so no thread can see a null pointer.
         orig_slot.store(tramp as usize, Ordering::Release);
 
-        // 2. Suspend sibling threads and overwrite target prologue.
         let _freeze = unsafe { ThreadFreezeGuard::freeze_others() };
         let mut old_prot: DWORD = 0;
         let ok = unsafe {
@@ -158,7 +144,7 @@ impl InlineHook {
 
         write_abs_jmp(target, detour);
         for i in JMP_ABS_LEN..stolen_len {
-            unsafe { *target.add(i) = 0x90 }; // NOP pad
+            unsafe { *target.add(i) = 0x90 };
         }
 
         unsafe {
@@ -175,7 +161,6 @@ impl InlineHook {
         })
     }
 
-    /// Restores the original prologue bytes.
     pub unsafe fn restore(&self) {
         let _freeze = unsafe { ThreadFreezeGuard::freeze_others() };
         let mut old_prot: DWORD = 0;
@@ -217,10 +202,6 @@ mod tests {
 
     #[test]
     fn inline_hook_install_call_and_restore() {
-        // Synthesize a 24-byte Win64 function with a 15-byte NOP-padded prologue:
-        //   15 x NOP (0x90)
-        //   8D 04 11 -> lea eax, [rcx + rdx]
-        //   C3       -> ret
         let code_page = unsafe {
             VirtualAlloc(
                 ptr::null_mut(),

@@ -1,9 +1,3 @@
-//! Purify stereo — Silent Auto-Watcher & CLI (`Purify.exe`).
-//!
-//! Built with the Windows GUI subsystem so auto-starting on boot or double-clicking
-//! never flashes a console window. Automatically attaches to the parent terminal when
-//! invoked with CLI flags (`--help`, `--verify`, `--console`, `--once`, etc.).
-
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod win32;
@@ -27,12 +21,9 @@ use purify_shared::{
 use win32::*;
 
 const HOOK_DLL_NAME: &str = "purify_hook.dll";
-/// Other editions of this hook. Two of them in one Discord would fight over the same functions.
 const OTHER_HOOK_DLLS: [&str; 2] = ["phoenix_stereo_hook.dll", "BlueBee_hook.dll"];
-/// Shared with those editions on purpose, so only one watcher runs at a time.
 const SINGLE_INSTANCE_MUTEX: &str = "Local\\PhoenixStereoWatcher_99f9";
 
-/// Explicit CLI overrides so saved in-app UI settings / drag position persist across runs.
 #[derive(Default)]
 struct ConfigOverrides {
     gain_db: Option<i16>,
@@ -106,8 +97,6 @@ struct Args {
     show_help: bool,
 }
 
-/// Ensures stdout/stderr are connected to a console when running in CLI mode,
-/// while preserving redirected pipes and keeping background/auto-start mode 100% silent.
 fn attach_cli_console(alloc_if_missing: bool) -> bool {
     unsafe {
         let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -277,7 +266,6 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn verify_binary(path: &Path) -> Result<(), String> {
-    // On Official Discord Phoenix 2.0, the audio engine moved from Discord.exe into sibling `discord_media_core.dll`.
     let effective_path = if let Some(parent) = path.parent() {
         let is_media_core = path
             .file_name()
@@ -372,8 +360,6 @@ fn utf16_z_to_string(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end])
 }
 
-/// Acquires a per-user named mutex so auto-start never spawns duplicate watchers.
-/// Returns `Some(handle)` if we own the mutex, or `None` if another watcher is already running.
 fn acquire_single_instance() -> Option<HANDLE> {
     let name = wide_z(SINGLE_INSTANCE_MUTEX);
     let h = unsafe { CreateMutexW(core::ptr::null_mut(), FALSE, name.as_ptr()) };
@@ -404,8 +390,6 @@ fn get_process_path(pid: u32) -> Option<PathBuf> {
     )))
 }
 
-/// Returns true if `exe_path` belongs to a Discord Phoenix installation (never Electron Discord).
-/// Supports Official Discord Phoenix 2.0 (Stable, PTB, Canary) and Legacy Beta builds.
 fn is_phoenix_discord_exe(exe_path: &Path) -> bool {
     let Some(dir) = exe_path.parent() else {
         return false;
@@ -419,7 +403,6 @@ fn is_discord_client_exe_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("Discord.exe")
         || name.eq_ignore_ascii_case("DiscordPTB.exe")
         || name.eq_ignore_ascii_case("DiscordCanary.exe")
-        // Development-channel builds, which Sunbird can install and start.
         || name.eq_ignore_ascii_case("DiscordDevelopment.exe")
 }
 
@@ -714,8 +697,6 @@ fn main() {
         return;
     }
 
-    // Only attach/show a console when explicitly requested via CLI flags (`--console`, `--once`, etc.),
-    // never during silent background / auto-start execution.
     let cli_output = if args.silent_mode {
         false
     } else if args.console_mode {
@@ -743,7 +724,6 @@ fn main() {
         std::process::exit(1);
     }
 
-    // Preserve user's saved in-app UI settings/position unless --reset-config or explicit CLI flags are passed.
     let ini_path = exe_dir.join("purify.ini");
     let mut cfg = if !args.overrides.reset_config {
         fs::read_to_string(&ini_path)
@@ -779,7 +759,6 @@ fn main() {
         }
     }
 
-    // Single-instance guard for persistent watch mode (skipped for --once / --pid).
     let _instance_guard = if !args.once && args.target_pid.is_none() {
         match acquire_single_instance() {
             Some(h) => Some(h),
@@ -852,7 +831,6 @@ fn main() {
             announced_wait = true;
         }
 
-        // Prune exited PIDs so restarting Discord Phoenix re-attaches automatically.
         let live_pids: HashSet<u32> = targets.iter().map(|t| t.pid).collect();
         attached.retain(|pid| live_pids.contains(pid));
 
@@ -875,7 +853,6 @@ fn main() {
                 continue;
             }
 
-            // Brief delay on freshly spawned processes so CRT/loader finishes initializing.
             thread::sleep(Duration::from_millis(300));
             match load_dll_into_pid(pid, &dll_path) {
                 Ok(()) => {

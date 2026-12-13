@@ -44,7 +44,6 @@ pub const TH32CS_SNAPTHREAD: DWORD = 0x0000_0004;
 pub const THREAD_SUSPEND_RESUME: DWORD = 0x0002;
 pub const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
 
-// Window styles & flags
 pub const WS_POPUP: DWORD = 0x8000_0000;
 pub const WS_VISIBLE: DWORD = 0x1000_0000;
 pub const WS_CLIPSIBLINGS: DWORD = 0x0400_0000;
@@ -77,7 +76,6 @@ pub const LWA_ALPHA: DWORD = 0x0000_0002;
 pub const ULW_ALPHA: DWORD = 0x0000_0002;
 pub const AC_SRC_ALPHA: u8 = 1;
 
-// Messages
 pub const WM_DESTROY: UINT = 0x0002;
 pub const WM_PAINT: UINT = 0x000F;
 pub const WM_CLOSE: UINT = 0x0010;
@@ -100,18 +98,15 @@ pub const MA_NOACTIVATE: LRESULT = 3;
 
 pub const TME_LEAVE: DWORD = 0x0000_0002;
 
-// Hotkey modifiers
 pub const MOD_ALT: UINT = 0x0001;
 pub const MOD_CONTROL: UINT = 0x0002;
 pub const MOD_SHIFT: UINT = 0x0004;
 pub const MOD_NOREPEAT: UINT = 0x4000;
 
-// Cursors
 pub const IDC_ARROW: *const u16 = 32512usize as *const u16;
 pub const IDC_HAND: *const u16 = 32649usize as *const u16;
 pub const IDC_SIZEALL: *const u16 = 32646usize as *const u16;
 
-// GDI constants
 pub const TRANSPARENT: i32 = 1;
 pub const PS_SOLID: i32 = 0;
 pub const NULL_PEN: i32 = 8;
@@ -141,7 +136,6 @@ pub const DT_SINGLELINE: UINT = 0x0000_0020;
 pub const DT_NOPREFIX: UINT = 0x0000_0800;
 pub const DT_END_ELLIPSIS: UINT = 0x0000_8000;
 
-// DWM attributes (Windows 11 rounded corners + border)
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWORD = 33;
 pub const DWMWA_BORDER_COLOR: DWORD = 34;
 pub const DWMWCP_DONOTROUND: u32 = 1;

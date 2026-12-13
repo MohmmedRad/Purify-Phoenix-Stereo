@@ -1,21 +1,17 @@
-//! Shared configuration, Opus ctl constants, structural hook resolver, x64 prologue
-//! length decoder, and GitHub update checker for Discord Purify stereo.
-
 pub mod updater;
 
-/// Standard libopus 1.5.2 encoder CTL request IDs (verified in discord_media.exe).
 pub mod opus {
-    pub const OPUS_SET_BITRATE: i32 = 4002;       // 0xFA2
-    pub const OPUS_SET_MAX_BANDWIDTH: i32 = 4004; // 0xFA4
-    pub const OPUS_SET_VBR: i32 = 4006;           // 0xFA6
-    pub const OPUS_SET_BANDWIDTH: i32 = 4008;     // 0xFA8
-    pub const OPUS_SET_COMPLEXITY: i32 = 4010;    // 0xFAA
-    pub const OPUS_SET_INBAND_FEC: i32 = 4012;    // 0xFAC
-    pub const OPUS_SET_DTX: i32 = 4016;           // 0xFB0
-    pub const OPUS_SET_FORCE_CHANNELS: i32 = 4022;// 0xFB6
-    pub const OPUS_SET_SIGNAL: i32 = 4024;        // 0xFB8
-    pub const OPUS_SET_LSB_DEPTH: i32 = 4036;     // 0xFC4
-    pub const OPUS_SET_FORCE_MODE: i32 = 11002;   // 0x2AFA
+    pub const OPUS_SET_BITRATE: i32 = 4002;
+    pub const OPUS_SET_MAX_BANDWIDTH: i32 = 4004;
+    pub const OPUS_SET_VBR: i32 = 4006;
+    pub const OPUS_SET_BANDWIDTH: i32 = 4008;
+    pub const OPUS_SET_COMPLEXITY: i32 = 4010;
+    pub const OPUS_SET_INBAND_FEC: i32 = 4012;
+    pub const OPUS_SET_DTX: i32 = 4016;
+    pub const OPUS_SET_FORCE_CHANNELS: i32 = 4022;
+    pub const OPUS_SET_SIGNAL: i32 = 4024;
+    pub const OPUS_SET_LSB_DEPTH: i32 = 4036;
+    pub const OPUS_SET_FORCE_MODE: i32 = 11002;
 
     pub const OPUS_AUTO: usize = (-1000isize) as usize;
     pub const OPUS_BANDWIDTH_NARROWBAND: usize = 1101;
@@ -25,18 +21,13 @@ pub mod opus {
     pub const OPUS_SIGNAL_MUSIC: usize = 3002;
     pub const MODE_CELT_ONLY: usize = 1002;
     pub const OPUS_APPLICATION_AUDIO: i32 = 2049;
-    /// Highest bitrate a 20 ms Opus packet (1275 bytes) can carry, in kbps.
     pub const MAX_BITRATE_KBPS: u16 = 510;
     pub const MIN_BITRATE_KBPS: u16 = 32;
 }
 
-/// Minimal x86_64 instruction-length decoder (covering MSVC/LLVM Rust prologues).
-/// Returns `None` for unsupported opcodes, direct relative branches (`E8`/`E9`),
-/// or RIP-relative memory operands (`mod=0, rm=5`) that cannot be copied raw into a trampoline.
 fn insn_len_no_rip(code: &[u8]) -> Option<usize> {
     let mut i = 0usize;
 
-    // Legacy prefixes
     while i < code.len() && matches!(code[i], 0x66 | 0x67 | 0xF0 | 0xF2 | 0xF3 | 0x2E | 0x3E) {
         i += 1;
         if i > 4 {
@@ -47,7 +38,6 @@ fn insn_len_no_rip(code: &[u8]) -> Option<usize> {
         return None;
     }
 
-    // Optional REX prefix
     let mut rex = 0u8;
     if (code[i] & 0xF0) == 0x40 {
         rex = code[i];
@@ -62,18 +52,13 @@ fn insn_len_no_rip(code: &[u8]) -> Option<usize> {
     i += 1;
 
     match op {
-        // push/pop reg, nop, ret
         0x50..=0x5F | 0x90 | 0xC3 => Some(i),
-        // push imm8 / mov r8, imm8
         0x6A | 0xB0..=0xB7 => (i + 1 <= code.len()).then_some(i + 1),
-        // push imm32
         0x68 => (i + 4 <= code.len()).then_some(i + 4),
-        // mov reg, imm32 / movabs reg, imm64
         0xB8..=0xBF => {
             let imm = if rex_w { 8 } else { 4 };
             (i + imm <= code.len()).then_some(i + imm)
         }
-        // Two-byte opcode 0F xx
         0x0F => {
             if i >= code.len() {
                 return None;
@@ -81,18 +66,14 @@ fn insn_len_no_rip(code: &[u8]) -> Option<usize> {
             let op2 = code[i];
             i += 1;
             match op2 {
-                // movzx / movsx / movups / movaps / movdqa / imul / cmovcc
                 0x10 | 0x11 | 0x28 | 0x29 | 0x40..=0x4F | 0xAF | 0xB6 | 0xB7 | 0xBE | 0xBF => {
                     modrm_len_no_rip(code, i)
                 }
                 _ => None,
             }
         }
-        // ALU r/m, imm8 / mov r/m8, imm8
         0x83 | 0xC6 => modrm_len_no_rip(code, i).and_then(|n| (n + 1 <= code.len()).then_some(n + 1)),
-        // ALU r/m, imm32 / mov r/m, imm32
         0x81 | 0xC7 => modrm_len_no_rip(code, i).and_then(|n| (n + 4 <= code.len()).then_some(n + 4)),
-        // mov / lea / add / sub / xor / cmp / test / and / or with ModR/M
         0x00..=0x03
         | 0x08..=0x0B
         | 0x20..=0x23
@@ -130,7 +111,6 @@ fn modrm_len_no_rip(code: &[u8], mut i: usize) -> Option<usize> {
     match md {
         0 => {
             if rm == 5 {
-                // RIP-relative disp32 cannot be copied verbatim without relocation
                 return None;
             }
         }
@@ -142,8 +122,6 @@ fn modrm_len_no_rip(code: &[u8], mut i: usize) -> Option<usize> {
     (i <= code.len()).then_some(i)
 }
 
-/// Computes the exact number of prologue bytes (`>= 14`, `<= 32`) ending on an x86_64
-/// instruction boundary with no RIP-relative operands, suitable for `InlineHook::install`.
 pub fn calc_stolen_len(code: &[u8]) -> Option<usize> {
     let mut total = 0usize;
     while total < 14 {
@@ -182,9 +160,6 @@ const PAT_BETA_REOPEN_DEV: &[Option<u8>] = aob![
     0x88, 0xD3, 0x48, 0x89, 0xCE, 0x48, 0x81, 0xC1, 0xB0, 0x03, 0x00, 0x00
 ];
 
-/// Resolved RVAs and auto-extracted struct offsets for all 9 stereo hooks.
-/// Works across Official Discord Phoenix 2.0 (`discord_media_core.dll`, Stable & Canary)
-/// and Legacy Discord Phoenix Beta (`Discord.exe` / `discord_media.exe`).
 #[derive(Clone, Copy, Debug)]
 pub struct ResolvedStereo {
     pub opus_encoder_ctl: Option<usize>,
@@ -196,8 +171,6 @@ pub struct ResolvedStereo {
     pub apm_process_capture: Option<usize>,
     pub audio_dev_open: Option<usize>,
     pub audio_dev_reopen: Option<usize>,
-    /// Auto-extracted `AudioDeviceManager` capture format offsets:
-    /// `+0x738 / +0x73c` on Official Phoenix 2.0, `+0x748 / +0x74c` on Legacy Beta.
     pub capture_sr_off: usize,
     pub capture_ch_off: usize,
 }
@@ -294,11 +267,7 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     }
 }
 
-/// Structurally resolves all 9 stereo hooks and version-specific capture format offsets
-/// inside a PE64 `.text` section (`discord_media_core.dll` on Phoenix 2.0, or
-/// `Discord.exe` / `discord_media.exe` on Legacy Beta).
 pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
-    // 1. OpusEncoder::new
     let opus_new_hits = scan_aob(text, PAT_OPUS_ENCODER_NEW);
     let opus_encoder_new = if opus_new_hits.len() == 1 {
         Some(text_rva + opus_new_hits[0])
@@ -306,11 +275,9 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         None
     };
 
-    // 2. opus_encoder_create & 3. opus_encoder_ctl traced structurally from OpusEncoder::new
     let mut opus_encoder_create = None;
     let mut opus_encoder_ctl = None;
     if let Some(new_rva) = opus_encoder_new {
-        // 1st call in OpusEncoder::new -> wrapper -> 1st call = opus_encoder_create (checks 48000 = 0xbb80)
         if let Some((_, wrap_create)) = find_first_call_in(text, text_rva, new_rva + 0x20, 0x40) {
             if let Some((_, cand_create)) = find_first_call_in(text, text_rva, wrap_create, 0x60) {
                 if let Some(cb) = text_slice(text, text_rva, cand_create, 0x50) {
@@ -320,7 +287,6 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
                 }
             }
         }
-        // `mov r9d, 0xfa00` (64000 bps) -> next call -> wrapper -> 1st call = opus_encoder_ctl
         if let Some(nb) = text_slice(text, text_rva, new_rva, 0x140) {
             if let Some(p64k) = find_subslice(nb, &[0x41, 0xB9, 0x00, 0xFA, 0x00, 0x00]) {
                 if let Some((_, wrap_ctl)) = find_first_call_in(text, text_rva, new_rva + p64k + 6, 0x20)
@@ -337,7 +303,6 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         }
     }
 
-    // 4. opus_encode_float (lives right before opus_encoder_ctl in libopus; verify +0x60 = 1)
     let mut opus_encode_float = None;
     let enc_prol = &[
         0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18,
@@ -377,7 +342,6 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         }
     }
 
-    // Fallback for opus_encoder_ctl & opus_encoder_create directly adjacent to opus_encode_float
     if let Some(enc_rva) = opus_encode_float {
         let enc_off = enc_rva - text_rva;
         if opus_encoder_ctl.is_none() {
@@ -408,8 +372,6 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         }
     }
 
-    // 5. Conn::set_codecs (`[rdx+0x28]`, `[rdx+0x30]`, `lea rcx, [rdx+0x38]`, `shl <reg>, 5`)
-    //    Order- and register-independent across Beta 0.1.x, Stable 2.0, and Canary 2.0.101441+.
     let mut conn_hits = Vec::new();
     let mut pos = 0usize;
     while pos + 0x40 <= text.len() {
@@ -465,7 +427,6 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         None
     };
 
-    // 6. VoiceProcessingStage::configure (`mov rdx, [rdx+0x630]` + `+0x67b` + `+0x67e`)
     let mut vp_hits = Vec::new();
     pos = 0;
     while pos + 0x70 <= text.len() {
@@ -492,7 +453,6 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         None
     };
 
-    // 7. AudioProcessing::process_capture (`mov reg, [rdx+0x488]` + `imul 0x1e0`)
     let mut apm_hits = Vec::new();
     pos = 0;
     while pos + 0x50 <= text.len() {
@@ -525,15 +485,12 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         None
     };
 
-    // 8. AudioDeviceManager::open_device (`movzx eax, dl` + capture_format sr/ch loads)
     let mut open_hits: Vec<(usize, usize, usize)> = Vec::new();
     pos = 0;
     while pos + 24 <= text.len() {
         if let Some(rel) = find_subslice(&text[pos..], &[0x0F, 0xB6, 0xC2]) {
             let p = pos + rel;
             let win = &text[p + 3..p.saturating_add(24).min(text.len())];
-            // Beta: `8B BC C1 48 07 00 00 | 0F B7 84 C1 4C 07 00 00`
-            // 2.0:  `C1 E0 03 | 8B BC 01 38 07 00 00 | 0F B7 9C 01 3C 07 00 00`
             if let Some(m8b) = find_subslice(win, &[0x8B, 0xBC]) {
                 if m8b + 15 <= win.len()
                     && win[m8b + 7] == 0x0F
@@ -579,7 +536,6 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
         (None, 0x748, 0x74c)
     };
 
-    // 9. AudioDeviceManager::reopen_device
     let mut audio_dev_reopen = {
         let h = scan_aob(text, PAT_BETA_REOPEN_DEV);
         if h.len() == 1 {
@@ -645,15 +601,11 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
     }
 }
 
-/// Minimum and maximum microphone gain boost in decibels.
 pub const MIN_GAIN_DB: i16 = -12;
 pub const MAX_GAIN_DB: i16 = 30;
 
-/// Effective Opus sample rates in kHz. Discord's pipeline runs at 48 kHz, so that is the ceiling;
-/// lower rates narrow the encoded bandwidth.
 pub const SAMPLE_RATES_KHZ: [u16; 4] = [8, 16, 24, 48];
 
-/// Snaps to the nearest supported rate in `SAMPLE_RATES_KHZ`.
 pub fn snap_sample_rate(khz: u16) -> u16 {
     let mut best = 48;
     for r in SAMPLE_RATES_KHZ {
@@ -664,7 +616,6 @@ pub fn snap_sample_rate(khz: u16) -> u16 {
     best
 }
 
-/// Opus bandwidth to force for a sample rate, or `None` to let Opus choose.
 pub fn forced_bandwidth(sample_rate_khz: u16, fullband: bool) -> Option<usize> {
     match sample_rate_khz {
         8 => Some(opus::OPUS_BANDWIDTH_NARROWBAND),
@@ -675,40 +626,24 @@ pub fn forced_bandwidth(sample_rate_khz: u16, fullband: bool) -> Option<usize> {
     }
 }
 
-/// Runtime audio & overlay UI settings persisted in `purify.ini`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StereoConfig {
     pub enabled: bool,
-    /// Built-in microphone volume boost/cut in dB (-12..=+30, default 0 dB).
     pub gain_db: i16,
-    /// Opus bitrate in kbps (32..=510).
     pub bitrate_kbps: u16,
-    /// Effective Opus sample rate in kHz (one of `SAMPLE_RATES_KHZ`).
     pub sample_rate_khz: u16,
-    /// Force Constant Bitrate (`OPUS_SET_VBR = 0`).
     pub cbr: bool,
-    /// Force CELT-only mode (`OPUS_SET_FORCE_MODE = 1002`).
     pub force_celt: bool,
-    /// Hint music signal (`OPUS_SET_SIGNAL = 3002`).
     pub music_signal: bool,
-    /// Force 20 kHz fullband (`OPUS_SET_MAX_BANDWIDTH = 1105`, `OPUS_SET_BANDWIDTH = 1105`).
     pub fullband: bool,
-    /// Disable Opus DTX so quiet stereo audio doesn't cut out (`OPUS_SET_DTX = 0`).
     pub disable_dtx: bool,
-    /// Opus encoder complexity 0..=10 (10 = maximum psychoacoustic precision).
     pub complexity: u8,
-    /// PCM input bit-depth hint 8..=24 (24 = full f32 dynamic range).
     pub lsb_depth: u8,
-    /// Restore raw stereo PCM if APM/Krisp collapses L/R separation to dual-mono.
     pub apm_stereo_guard: bool,
-    /// Enable the native docked overlay UI inside Discord Phoenix.
     pub ui_enabled: bool,
-    /// Start the overlay UI collapsed to a compact status pill.
     pub ui_minimized: bool,
-    /// Dock offset relative to Discord Phoenix client bottom-left (pixels at 96 DPI).
     pub ui_offset_x: i32,
     pub ui_offset_y: i32,
-    /// Log periodic per-frame PCM/Opus diagnostics every ~3s.
     pub verbose_stats: bool,
 }
 
@@ -844,17 +779,12 @@ impl StereoConfig {
     }
 }
 
-/// Scans `haystack` for all offsets matching `pattern` (`None` = wildcard).
-///
-/// Uses the longest concrete byte run (up to 4 bytes packed into a `u32`, or a rare
-/// 1-byte anchor) to scan multi-hundred-MB `.text` sections quickly.
 pub fn scan_aob(haystack: &[u8], pattern: &[Option<u8>]) -> Vec<usize> {
     let plen = pattern.len();
     if plen == 0 || haystack.len() < plen {
         return Vec::new();
     }
 
-    // Find the longest contiguous concrete run inside `pattern`.
     let mut best_start = 0usize;
     let mut best_len = 0usize;
     let mut cur_start = 0usize;
@@ -881,7 +811,6 @@ pub fn scan_aob(haystack: &[u8], pattern: &[Option<u8>]) -> Vec<usize> {
     let mut hits = Vec::new();
 
     if best_len >= 4 {
-        // Pack 4 concrete bytes into a u32 for fast unaligned scanning.
         let needle = u32::from_ne_bytes([
             pattern[best_start].unwrap(),
             pattern[best_start + 1].unwrap(),
@@ -937,7 +866,6 @@ pub fn scan_aob(haystack: &[u8], pattern: &[Option<u8>]) -> Vec<usize> {
     hits
 }
 
-/// Minimal PE64 section descriptor parsed from either a disk image or loaded module.
 #[derive(Clone, Copy, Debug)]
 pub struct TextSection {
     pub rva: usize,
@@ -947,7 +875,6 @@ pub struct TextSection {
     pub image_base: u64,
 }
 
-/// Parses the `.text` section from a PE64 header buffer (at least 4096 bytes).
 pub fn parse_pe64_text(header: &[u8]) -> Option<TextSection> {
     if header.len() < 0x100 || &header[0..2] != b"MZ" {
         return None;
@@ -965,7 +892,7 @@ pub fn parse_pe64_text(header: &[u8]) -> Option<TextSection> {
     }
     let magic = u16::from_le_bytes(header[opt..opt + 2].try_into().ok()?);
     if magic != 0x20B {
-        return None; // Not PE32+ (x64)
+        return None;
     }
     let image_base = u64::from_le_bytes(header[opt + 24..opt + 32].try_into().ok()?);
     let sec_table = opt + opt_size;
@@ -1027,7 +954,6 @@ mod tests {
         assert_eq!((cfg.bitrate_kbps, cfg.sample_rate_khz), (510, 48));
         let cfg = StereoConfig::from_ini("bitrate_kbps=1\nsample_rate_khz=17\n");
         assert_eq!((cfg.bitrate_kbps, cfg.sample_rate_khz), (32, 16));
-        // Files written before these keys existed keep the old behaviour.
         let cfg = StereoConfig::from_ini("enabled=true\n");
         assert_eq!((cfg.bitrate_kbps, cfg.sample_rate_khz), (510, 48));
         assert_eq!(forced_bandwidth(48, true), Some(1105));
@@ -1044,32 +970,27 @@ mod tests {
 
     #[test]
     fn prologue_stolen_len_decoder() {
-        // 19B prologue: push rbp..rbx (12B) + sub rsp, 0x208 (7B)
         let p19 = [
             0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
             0x48, 0x81, 0xEC, 0x08, 0x02, 0x00, 0x00, 0x90,
         ];
         assert_eq!(calc_stolen_len(&p19), Some(19));
 
-        // 15B prologue: mov [rsp+0x10], edx (4) + mov r11, rsp (3) + mov [r11+0x18], r8 (4) + mov [r11+0x20], r9 (4)
         let p15 = [
             0x89, 0x54, 0x24, 0x10, 0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x43, 0x18, 0x4D, 0x89, 0x4B,
             0x20, 0x53,
         ];
         assert_eq!(calc_stolen_len(&p15), Some(15));
 
-        // RIP-relative mov rax, [rip+0x1234] must be rejected
         let rip_rel = [0x48, 0x8B, 0x05, 0x34, 0x12, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90];
         assert_eq!(calc_stolen_len(&rip_rel), None);
 
-        // 14B Phoenix 2.0 opus_encoder_ctl prologue
         let p14 = [
             0x89, 0x54, 0x24, 0x10, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x4C, 0x89, 0x4C, 0x24, 0x20,
             0x53,
         ];
         assert_eq!(calc_stolen_len(&p14), Some(14));
 
-        // 17B Phoenix 2.0 VoiceProcessingStage::configure prologue
         let p17 = [
             0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xB0,
             0x01, 0x00, 0x00, 0x90,

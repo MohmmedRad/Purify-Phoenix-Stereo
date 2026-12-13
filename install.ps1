@@ -1,25 +1,3 @@
-<#
-.SYNOPSIS
-    Installer & uninstaller for Purify stereo.
-
-.DESCRIPTION
-    Installs Purify.exe and purify_hook.dll into %LocalAppData%\Purify,
-    registers silent auto-start at Windows login (zero console window, zero Discord file patching),
-    and starts the background watcher immediately so Discord Phoenix automatically gets 510 kbps
-    2-channel stereo audio + the overlay menu whenever it opens.
-
-.EXAMPLE
-    .\install.ps1
-    Installs (building from source if needed), enables auto-start, and starts silently.
-
-.EXAMPLE
-    .\install.ps1 -Status
-    Shows installation, startup registration, and running process status.
-
-.EXAMPLE
-    .\install.ps1 -Uninstall
-    Stops the watcher, removes auto-start, and cleans up installed files.
-#>
 [CmdletBinding()]
 param(
     [switch]$Uninstall,
@@ -148,7 +126,6 @@ function Find-SourceBinaries {
     return ($found | Sort-Object -Property Time -Descending | Select-Object -First 1)
 }
 
-# --- Dispatch ---
 if ($Status) {
     Show-Status
     exit 0
@@ -160,7 +137,6 @@ if ($Uninstall) {
 
 Write-Banner
 
-# 1. Locate or build release binaries
 $bins = $null
 if (-not $ForceBuild) {
     $bins = Find-SourceBinaries
@@ -199,10 +175,8 @@ if (-not $bins) {
     Write-Ok "Using binaries from: $($bins.Dir)"
 }
 
-# 2. Stop previous background watcher
 Stop-Watcher
 
-# 3. Install binaries (preserving existing purify.ini)
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $destExe = Join-Path $InstallDir $ExeName
 $destDll = Join-Path $InstallDir $DllName
@@ -254,7 +228,6 @@ foreach ($helper in @("update.ps1", "update.bat")) {
     }
 }
 
-# 4. Register silent auto-start with Windows
 if (-not $NoAutoStart) {
     Set-ItemProperty -Path $RunRegPath -Name $RunValueName -Value "`"$destExe`""
     Write-Ok "Registered silent auto-start (HKCU\...\Run\$RunValueName)."
@@ -262,7 +235,6 @@ if (-not $NoAutoStart) {
     Write-Step "Skipped auto-start registration (-NoAutoStart)."
 }
 
-# 5. Start silent background watcher immediately (no console window)
 Start-Process -FilePath $destExe -WorkingDirectory $InstallDir
 Start-Sleep -Milliseconds 400
 Write-Ok "Started background watcher silently (no console window)."

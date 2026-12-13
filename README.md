@@ -1,8 +1,10 @@
+![Purify stereo](docs/cover.png)
+
 # Purify stereo
 
 صوت مايك ستيريو حقيقي على 510 كيلو لديسكورد فونكس (Discord Phoenix)، مع منيو تحكم داخل الديسكورد.
 
-![المنيو](docs/menu.png)
+**[تحميل آخر إصدار](https://github.com/MohmmedRad/Purify/releases/latest)**
 
 ## المميزات
 
@@ -57,4 +59,4 @@ cargo build --release --workspace
 
 الديسكورد ما يدعم هذا النوع من البرامج رسميًا، فالاستخدام على مسؤوليتك.
 
-الرخصة: [MIT](LICENSE) · [إشعارات الطرف الثالث](THIRD-PARTY-NOTICES.txt)
+الرخصة: [MIT](LICENSE)

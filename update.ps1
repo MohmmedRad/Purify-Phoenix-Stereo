@@ -30,10 +30,16 @@ param(
     [switch]$RestartDiscord,
     [switch]$NoPause,
     [string]$Tag = "",
-    [string]$InstallDir = $(if (Test-Path (Join-Path $PSScriptRoot "Purify.exe")) { $PSScriptRoot } else { Join-Path $env:LOCALAPPDATA "Purify" })
+    [string]$InstallDir = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+# Update the copy this script sits next to, otherwise the default install folder.
+# ($PSScriptRoot is still empty inside param() on Windows PowerShell 5.1.)
+if (-not $InstallDir) {
+    $InstallDir = if (Test-Path (Join-Path $PSScriptRoot "Purify.exe")) { $PSScriptRoot } else { Join-Path $env:LOCALAPPDATA "Purify" }
+}
 
 # Ensure TLS 1.2 works on Windows PowerShell 5.1
 try {

@@ -13,6 +13,7 @@
 
 <p align="center">
   <a href="#overview">Overview</a> &nbsp;&middot;&nbsp;
+  <a href="#supported-discord-versions">Supported versions</a> &nbsp;&middot;&nbsp;
   <a href="#features">Features</a> &nbsp;&middot;&nbsp;
   <a href="#download">Download</a> &nbsp;&middot;&nbsp;
   <a href="#getting-started">Getting started</a> &nbsp;&middot;&nbsp;
@@ -43,9 +44,24 @@ Purify is built on an open-source project, and we developed it further:
 - **A bitrate slider**, from 32 to 510 kbps. It was fixed at 510 before.
 - **A sample rate slider**: 8, 16, 24 or 48 kHz.
 - **Colours that follow the sound**: the level meters and the volume boost go from gray to blue to red as they rise.
+- **Every Phoenix channel**: Stable, PTB, Canary and Development.
 - **Sunbird support**: Purify supports Discord Phoenix started through [Sunbird](https://sunbird.tools), including its
   `DiscordDevelopment.exe` builds.
 - **Our own releases**: updates come from this repository.
+
+## Supported Discord versions
+
+Purify supports every Discord Phoenix release channel on Windows:
+
+| Discord | Checked with build |
+|---|---|
+| **Discord** (Stable) | 2.0.101321 |
+| **Discord PTB** | 2.0.101505 |
+| **Discord Canary** | 2.0.101588 |
+| **Discord Development** | 2.0.101497 |
+| **Discord through [Sunbird](https://sunbird.tools)** | 2.0.101321 |
+
+It needs the Phoenix version of Discord. The older Discord app, the one without Phoenix, is not supported.
 
 ## Features
 
@@ -76,8 +92,7 @@ Pick one. If you only want to use Purify, take the ready build.
 ### Requirements
 
 - Windows 10 or 11, 64-bit
-- Discord Phoenix, started normally or through [Sunbird](https://sunbird.tools) (the regular Discord app is not
-  supported)
+- Discord Phoenix: Stable, PTB, Canary or Development, started normally or through [Sunbird](https://sunbird.tools)
 - A stereo microphone, audio interface or virtual mixer. A mono microphone works, but both sides will sound the same.
 
 Nothing else needs to be installed.

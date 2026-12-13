@@ -233,6 +233,22 @@ fn walk_back_to_prologue(text: &[u8], hit_off: usize, max_back: usize, prefix: &
     None
 }
 
+const PROLOGUES: [&[u8]; 2] = [
+    &[
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
+    ],
+    &[
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
+    ],
+];
+
+fn is_reopen_device_head(head: &[u8]) -> bool {
+    const SAVE_ARGS_AND_LOAD_ID: [u8; 8] = [0x89, 0xD3, 0x48, 0x89, 0xCE, 0x48, 0x83, 0xB9];
+    find_subslice(head, &SAVE_ARGS_AND_LOAD_ID)
+        .and_then(|at| head.get(at + 10..at + 13))
+        .is_some_and(|tail| tail == [0x00, 0x00, 0xFF])
+}
+
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     let nlen = needle.len();
     if nlen == 0 || nlen > hay.len() {
@@ -510,15 +526,11 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
                         win[m8b + 14],
                     ]) as usize;
                     if (0x600..=0x900).contains(&sr_off) && ch_off == sr_off + 4 {
-                        if let Some(fn_off) = walk_back_to_prologue(
-                            text,
-                            p,
-                            0x50,
-                            &[
-                                0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
-                                0x53,
-                            ],
-                        ) {
+                        if let Some(fn_off) = PROLOGUES
+                            .iter()
+                            .filter_map(|prologue| walk_back_to_prologue(text, p, 0x50, prologue))
+                            .max()
+                        {
                             open_hits.push((text_rva + fn_off, sr_off, ch_off));
                         }
                     }
@@ -563,15 +575,12 @@ pub fn resolve_stereo_hooks(text: &[u8], text_rva: usize) -> ResolvedStereo {
                             0x800,
                             &[
                                 0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
-                                0x53, 0x48, 0x81, 0xEC, 0x48, 0x01, 0x00, 0x00,
+                                0x53, 0x48, 0x81, 0xEC,
                             ],
                         ) {
-                            if fn_off + 0x40 <= text.len()
-                                && find_subslice(
-                                    &text[fn_off..fn_off + 0x40],
-                                    &[0x89, 0xD3, 0x48, 0x89, 0xCE],
-                                )
-                                .is_some()
+                            if text
+                                .get(fn_off..fn_off + 0x40)
+                                .is_some_and(is_reopen_device_head)
                             {
                                 cands.push(text_rva + fn_off);
                             }
@@ -924,6 +933,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finds_reopen_device_in_every_phoenix_channel() {
+        let stable = [0x89, 0xD3, 0x48, 0x89, 0xCE, 0x48, 0x83, 0xB9, 0x58, 0x06, 0x00, 0x00, 0xFF];
+        let canary = [0x89, 0xD3, 0x48, 0x89, 0xCE, 0x48, 0x83, 0xB9, 0x30, 0x07, 0x00, 0x00, 0xFF];
+        assert!(is_reopen_device_head(&stable));
+        assert!(is_reopen_device_head(&canary));
+        assert!(!is_reopen_device_head(&stable[..8]));
+        assert!(!is_reopen_device_head(&[0x89, 0xD3, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x01]));
+    }
+
+    #[test]
+    fn finds_both_phoenix_prologues() {
+        for prologue in PROLOGUES {
+            let mut code = vec![0xCC; 16];
+            code.extend_from_slice(prologue);
+            code.extend_from_slice(&[0x90; 32]);
+            let hits: Vec<usize> = PROLOGUES
+                .iter()
+                .filter_map(|p| walk_back_to_prologue(&code, 45, 0x50, p))
+                .collect();
+            assert_eq!(hits, [16]);
+        }
+    }
+
+#[test]
     fn config_ini_round_trip() {
         let cfg = StereoConfig {
             enabled: true,

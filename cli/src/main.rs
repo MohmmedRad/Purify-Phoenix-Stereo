@@ -143,7 +143,7 @@ fn print_help() {
            --expanded          Start the overlay UI expanded instead of minimized pill\n\
            --verbose           Log periodic per-frame PCM/Opus stereo diagnostics\n\
            --reset-config      Reset purify.ini to defaults before applying flags\n\
-           --in-process        Only target Phoenix Discord/PTB/Canary (skip `discord_media.exe`)\n\
+           --in-process        Only target Phoenix Stable/PTB/Canary/Development (skip `discord_media.exe`)\n\
            --oop               Only target `discord_media.exe` (skip Phoenix main process)\n\
            --pid <PID>         Attach directly to a specific process ID\n\
            -V, --version       Print installed version and exit\n\
@@ -783,9 +783,9 @@ fn main() {
     } else if args.oop_only {
         "discord_media.exe (out-of-process only)".to_string()
     } else if args.in_process_only {
-        "Discord Phoenix (Stable/PTB/Canary)".to_string()
+        "Discord Phoenix (Stable/PTB/Canary/Development)".to_string()
     } else {
-        "auto (Discord Phoenix Stable/PTB/Canary + discord_media.exe)".to_string()
+        "auto (Discord Phoenix Stable/PTB/Canary/Development + discord_media.exe)".to_string()
     };
 
     if cli_output {

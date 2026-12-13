@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/language-Rust-5E6AD2?style=for-the-badge&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/for-Discord%20Phoenix-5E6AD2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord Phoenix">
   <img src="https://img.shields.io/badge/audio-510%20kbps%20%C2%B7%20stereo-121315?style=for-the-badge" alt="Audio">
+  <img src="https://img.shields.io/badge/supports-Sunbird-5E6AD2?style=for-the-badge" alt="Supports Sunbird">
   <img src="https://img.shields.io/badge/license-MIT-121315?style=for-the-badge" alt="MIT">
 </p>
 
@@ -28,6 +29,9 @@ Purify stereo gives your microphone real stereo sound in Discord Phoenix. Discor
 mono, even when you use a stereo interface. Purify keeps the left and right channels separate and sends them at up
 to **510 kbps**.
 
+**Purify supports [Sunbird](https://sunbird.tools).** It works whether you start Discord Phoenix normally or through
+Sunbird.
+
 You control it from a menu inside Discord. It starts with Windows, attaches to Discord Phoenix on its own, and does
 not change any Discord files.
 
@@ -39,7 +43,8 @@ Purify is built on an open-source project, and we developed it further:
 - **A bitrate slider**, from 32 to 510 kbps. It was fixed at 510 before.
 - **A sample rate slider**: 8, 16, 24 or 48 kHz.
 - **Colours that follow the sound**: the level meters and the volume boost go from gray to blue to red as they rise.
-- **Wider Sunbird support**: Purify also attaches to the `DiscordDevelopment.exe` builds that Sunbird can start.
+- **Sunbird support**: Purify supports Discord Phoenix started through [Sunbird](https://sunbird.tools), including its
+  `DiscordDevelopment.exe` builds.
 - **Our own releases**: updates come from this repository.
 
 ## Features
@@ -53,7 +58,7 @@ Purify is built on an open-source project, and we developed it further:
 | **Live meters** | Left and right levels, so you can see that the stereo is real. |
 | **Encoder options** | CBR, CELT only, music signal, 20 kHz fullband, DTX off, precision and complexity. |
 | **APM stereo guard** | Brings the stereo back if Discord's voice processing collapses it to mono. |
-| **Works with Sunbird** | Attaches to Discord Phoenix when you start it through [Sunbird](https://sunbird.tools). |
+| **Supports Sunbird** | Attaches to Discord Phoenix when you start it through [Sunbird](https://sunbird.tools). |
 | **Stays out of the way** | Starts with Windows with no console window. Hide the menu with one shortcut. |
 | **Updates** | The menu tells you when a new release is out. Your settings are kept. |
 
@@ -102,7 +107,7 @@ From then on it starts with Windows by itself.
 2. **Echo Cancellation:** Off
 3. **Automatic Gain Control:** Off
 
-### Using it with Sunbird
+### Sunbird
 
 [Sunbird](https://sunbird.tools) is a separate project that starts Discord Phoenix with plugins. Purify works next to
 it and needs no extra setup:

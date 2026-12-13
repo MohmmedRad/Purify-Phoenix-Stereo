@@ -39,6 +39,7 @@ Purify is built on an open-source project, and we developed it further:
 - **A bitrate slider**, from 32 to 510 kbps. It was fixed at 510 before.
 - **A sample rate slider**: 8, 16, 24 or 48 kHz.
 - **Colours that follow the sound**: the level meters and the volume boost go from gray to blue to red as they rise.
+- **Wider Sunbird support**: Purify also attaches to the `DiscordDevelopment.exe` builds that Sunbird can start.
 - **Our own releases**: updates come from this repository.
 
 ## Features
@@ -52,6 +53,7 @@ Purify is built on an open-source project, and we developed it further:
 | **Live meters** | Left and right levels, so you can see that the stereo is real. |
 | **Encoder options** | CBR, CELT only, music signal, 20 kHz fullband, DTX off, precision and complexity. |
 | **APM stereo guard** | Brings the stereo back if Discord's voice processing collapses it to mono. |
+| **Works with Sunbird** | Attaches to Discord Phoenix when you start it through [Sunbird](https://sunbird.tools). |
 | **Stays out of the way** | Starts with Windows with no console window. Hide the menu with one shortcut. |
 | **Updates** | The menu tells you when a new release is out. Your settings are kept. |
 
@@ -99,6 +101,17 @@ From then on it starts with Windows by itself.
 1. **Noise Suppression:** None
 2. **Echo Cancellation:** Off
 3. **Automatic Gain Control:** Off
+
+### Using it with Sunbird
+
+[Sunbird](https://sunbird.tools) is a separate project that starts Discord Phoenix with plugins. Purify works next to
+it and needs no extra setup:
+
+1. Install Purify as described above.
+2. Close Discord completely.
+3. Open Discord from the **Sunbird** shortcut and join a voice channel.
+
+> Purify is not part of Sunbird. Report Purify problems here, not to Sunbird.
 
 ## Controls
 

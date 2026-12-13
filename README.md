@@ -57,4 +57,4 @@ cargo build --release --workspace
 
 الديسكورد ما يدعم هذا النوع من البرامج رسميًا، فالاستخدام على مسؤوليتك.
 
-الرخصة: [MIT](LICENSE)
+الرخصة: [MIT](LICENSE) · [إشعارات الطرف الثالث](THIRD-PARTY-NOTICES.txt)

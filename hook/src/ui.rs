@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use purify_shared::{
     opus::{MAX_BITRATE_KBPS, MIN_BITRATE_KBPS},
     updater::{UpdateImportance, UpdateInfo},
-    StereoConfig, MAX_GAIN_DB, MIN_GAIN_DB, SAMPLE_RATES_KHZ,
+    StereoConfig, DEFAULT_VOICE_WIDTH, MAX_GAIN_DB, MIN_GAIN_DB, SAMPLE_RATES_KHZ,
 };
 
 use crate::win32::*;
@@ -80,7 +80,7 @@ fn title() -> String {
 }
 
 const PANEL_W: i32 = 260;
-const PANEL_H: i32 = 577;
+const PANEL_H: i32 = 607;
 const HEADER_H: i32 = 41;
 const UPDATE_H: i32 = 252;
 
@@ -89,15 +89,17 @@ const PAD_R: i32 = 245;
 const TITLE_X: i32 = 39;
 
 const DIV_METERS: i32 = 89;
-const DIV_TOGGLES: i32 = 144;
-const DIV_SLIDERS: i32 = 333;
-const DIV_APM: i32 = 493;
-const DIV_FOOTER: i32 = 544;
-const TOGGLE_Y0: i32 = 149;
+const DIV_TABS: i32 = 144;
+const DIV_BODY: i32 = 174;
+const TOGGLE_Y0: i32 = 179;
+const DIV_SLIDERS: i32 = 363;
+const DIV_APM: i32 = 523;
+const DIV_FOOTER: i32 = 574;
 const ROW_H: i32 = 30;
 const SLIDER_H: i32 = 40;
 
 const APM_TOGGLE: usize = 6;
+const VOICE_TOGGLE: usize = 7;
 const TOGGLE_LABELS: [&str; 6] = [
     "CBR mode",
     "Force CELT only",
@@ -155,13 +157,21 @@ enum Slider {
     SampleRate,
     Complexity,
     Gain,
+    Width,
 }
 
-const SLIDERS: [Slider; 4] = [
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Audio,
+    Voice,
+}
+
+const SLIDERS: [Slider; 5] = [
     Slider::Bitrate,
     Slider::SampleRate,
     Slider::Complexity,
     Slider::Gain,
+    Slider::Width,
 ];
 
 impl Slider {
@@ -171,6 +181,7 @@ impl Slider {
             Slider::SampleRate => "Sample rate",
             Slider::Complexity => "Complexity",
             Slider::Gain => "Volume boost",
+            Slider::Width => "Width",
         }
     }
 
@@ -181,6 +192,7 @@ impl Slider {
             Slider::Complexity => cfg.complexity.to_string(),
             Slider::Gain if cfg.gain_db > 0 => format!("+{} dB", cfg.gain_db),
             Slider::Gain => format!("{} dB", cfg.gain_db),
+            Slider::Width => format!("{}%", cfg.voice_width),
         }
     }
 
@@ -196,6 +208,7 @@ impl Slider {
             Slider::Complexity => cfg.complexity as f32 / 10.0,
             Slider::Gain if cfg.gain_db >= 0 => 0.5 + 0.5 * cfg.gain_db as f32 / MAX_GAIN_DB as f32,
             Slider::Gain => 0.5 - 0.5 * cfg.gain_db as f32 / MIN_GAIN_DB as f32,
+            Slider::Width => cfg.voice_width as f32 / 100.0,
         };
         p.clamp(0.0, 1.0)
     }
@@ -211,6 +224,7 @@ impl Slider {
                 set_rate_index(cfg, (p * (SAMPLE_RATES_KHZ.len() - 1) as f32).round() as usize);
             }
             Slider::Complexity => cfg.complexity = (p * 10.0).round() as u8,
+            Slider::Width => cfg.voice_width = (p * 100.0).round() as u8,
             Slider::Gain => {
                 let t = (p - 0.5) * 2.0;
                 let limit = if t >= 0.0 { MAX_GAIN_DB } else { -MIN_GAIN_DB };
@@ -234,6 +248,10 @@ impl Slider {
             Slider::Complexity => {
                 cfg.complexity = (cfg.complexity as i32 + dir).clamp(0, 10) as u8;
             }
+            Slider::Width => {
+                let next = cfg.voice_width as i32 + dir * if coarse { 10 } else { 5 };
+                cfg.voice_width = next.clamp(0, 100) as u8;
+            }
             Slider::Gain => {
                 let next = cfg.gain_db + (dir * if coarse { 3 } else { 1 }) as i16;
                 cfg.gain_db = next.clamp(MIN_GAIN_DB, MAX_GAIN_DB);
@@ -247,14 +265,37 @@ impl Slider {
             Slider::SampleRate => set_rate_index(cfg, SAMPLE_RATES_KHZ.len() - 1),
             Slider::Complexity => cfg.complexity = 10,
             Slider::Gain => cfg.gain_db = 0,
+            Slider::Width => cfg.voice_width = DEFAULT_VOICE_WIDTH,
         }
     }
 
     fn fill_color(self, cfg: &StereoConfig) -> COLORREF {
         match self {
             Slider::Gain => gain_color(cfg.gain_db),
+            _ if !self.usable(cfg) => COL_SWITCH_OFF,
             _ => COL_ACCENT,
         }
+    }
+
+    fn usable(self, cfg: &StereoConfig) -> bool {
+        match self {
+            Slider::Width => cfg.stereo_voice,
+            _ => true,
+        }
+    }
+
+    fn tab(self) -> Tab {
+        match self {
+            Slider::Width => Tab::Voice,
+            _ => Tab::Audio,
+        }
+    }
+}
+
+fn slider_top(index: usize) -> i32 {
+    match SLIDERS[index] {
+        Slider::Width => DIV_BODY + ROW_H,
+        _ => DIV_SLIDERS + index as i32 * SLIDER_H,
     }
 }
 
@@ -279,6 +320,7 @@ enum HitZone {
     PillBody,
     HeaderDrag,
     ChannelsCell,
+    Tab(Tab),
     Slider(Slider),
     Toggle(usize),
     UpdateOpenBtn,
@@ -647,6 +689,7 @@ struct UiState {
     tracking_mouse: bool,
     dragging_window: bool,
     dragging_slider: Option<Slider>,
+    tab: Tab,
     drag_moved: bool,
     drag_start_cursor: POINT,
     drag_start_offset_x: i32,
@@ -694,6 +737,7 @@ impl UiState {
             tracking_mouse: false,
             dragging_window: false,
             dragging_slider: None,
+            tab: Tab::Audio,
             drag_moved: false,
             drag_start_cursor: POINT::default(),
             drag_start_offset_x: 0,
@@ -792,11 +836,17 @@ impl UiState {
         if in_rect(lx, ly, 175, HEADER_H, PANEL_W, DIV_METERS - 1) {
             return HitZone::ChannelsCell;
         }
+        if (DIV_TABS + 1..DIV_BODY).contains(&ly) {
+            return HitZone::Tab(if lx < PANEL_W / 2 { Tab::Audio } else { Tab::Voice });
+        }
+        if let Some((s, top)) = self.slider_row(ly) {
+            return if ly - top >= 22 { HitZone::Slider(s) } else { HitZone::None };
+        }
+        if self.tab == Tab::Voice {
+            return self.hit_voice_tab(ly);
+        }
         if (TOGGLE_Y0..TOGGLE_Y0 + ROW_H * TOGGLE_LABELS.len() as i32).contains(&ly) {
             return HitZone::Toggle(((ly - TOGGLE_Y0) / ROW_H) as usize);
-        }
-        if let Some(s) = self.slider_row(ly) {
-            return if (ly - DIV_SLIDERS) % SLIDER_H >= 22 { HitZone::Slider(s) } else { HitZone::None };
         }
         if (DIV_APM + 1..DIV_FOOTER).contains(&ly) {
             return HitZone::Toggle(APM_TOGGLE);
@@ -804,10 +854,21 @@ impl UiState {
         HitZone::None
     }
 
-    fn slider_row(&self, ly: i32) -> Option<Slider> {
-        (DIV_SLIDERS..DIV_APM)
-            .contains(&ly)
-            .then(|| SLIDERS[((ly - DIV_SLIDERS) / SLIDER_H) as usize])
+    fn hit_voice_tab(&self, ly: i32) -> HitZone {
+        if (DIV_BODY + 1..DIV_BODY + ROW_H).contains(&ly) {
+            return HitZone::Toggle(VOICE_TOGGLE);
+        }
+        HitZone::None
+    }
+
+    fn slider_row(&self, ly: i32) -> Option<(Slider, i32)> {
+        SLIDERS
+            .into_iter()
+            .enumerate()
+            .filter(|(_, s)| s.tab() == self.tab)
+            .map(|(i, s)| (s, slider_top(i)))
+            .find(|&(_, top)| (top..top + SLIDER_H).contains(&ly))
+            .filter(|&(s, _)| s.usable(&self.cfg))
     }
 
     fn drag_slider(&mut self, slider: Slider, lx: i32) {
@@ -817,6 +878,9 @@ impl UiState {
             self.slider_dirty = true;
             if slider == Slider::Gain {
                 crate::apply_gain_live(self.cfg.gain_db);
+            }
+            if slider.tab() == Tab::Voice {
+                crate::apply_voice_live(&self.cfg);
             }
             unsafe { self.redraw() };
         }
@@ -1067,10 +1131,15 @@ impl UiState {
                     }
                     4 => self.cfg.disable_dtx = !self.cfg.disable_dtx,
                     5 => self.cfg.lsb_depth = if self.cfg.lsb_depth == 24 { 16 } else { 24 },
+                    VOICE_TOGGLE => self.cfg.stereo_voice = !self.cfg.stereo_voice,
                     APM_TOGGLE => self.cfg.apm_stereo_guard = !self.cfg.apm_stereo_guard,
                     _ => return,
                 }
                 self.commit_config();
+                unsafe { self.redraw() };
+            }
+            HitZone::Tab(tab) => {
+                self.tab = tab;
                 unsafe { self.redraw() };
             }
             HitZone::UpdateOpenBtn => {
@@ -1244,7 +1313,7 @@ impl UiState {
 
     fn paint_panel(&mut self) {
         let (body, small) = (Font::Body, Font::Tiny);
-        for y in [HEADER_H - 1, DIV_METERS, DIV_TOGGLES, DIV_APM, DIV_FOOTER] {
+        for y in [HEADER_H - 1, DIV_METERS, DIV_TABS, DIV_BODY, DIV_FOOTER] {
             self.divider(y);
         }
 
@@ -1284,6 +1353,32 @@ impl UiState {
             }
         }
 
+        for (tab, label, x) in [(Tab::Audio, "Audio", 0), (Tab::Voice, "Voice", PANEL_W / 2)] {
+            let on = self.tab == tab;
+            let col = if on {
+                COL_TITLE
+            } else if self.hover == HitZone::Tab(tab) {
+                COL_TEXT
+            } else {
+                COL_VALUE
+            };
+            self.text(label, x, x + PANEL_W / 2, DIV_TABS + 15, body, col, Align::Center);
+            if on {
+                self.rr(x as f32 + 15.0, DIV_BODY as f32 - 1.0, 100.0, 2.0, 1.0, COL_ACCENT);
+            }
+        }
+
+        self.paint_sliders();
+        match self.tab {
+            Tab::Audio => self.paint_audio_tab(),
+            Tab::Voice => self.paint_voice_tab(),
+        }
+        self.text(BRAND, 180, PAD_R, DIV_FOOTER + 16, small, COL_LABEL, Align::Right);
+    }
+
+    fn paint_audio_tab(&mut self) {
+        let (body, small) = (Font::Body, Font::Tiny);
+        self.divider(DIV_APM);
         let values = [
             self.cfg.cbr,
             self.cfg.force_celt,
@@ -1298,32 +1393,60 @@ impl UiState {
             self.switch(cy, on, self.hover == HitZone::Toggle(i));
         }
 
+        self.text("APM stereo guard", PAD_L, 210, DIV_APM + 20, body, COL_TEXT, Align::Left);
+        self.text("Auto-recover if mono collapse", PAD_L, 210, DIV_APM + 37, small, COL_LABEL, Align::Left);
+        self.switch(
+            DIV_APM + 26,
+            self.cfg.apm_stereo_guard,
+            self.hover == HitZone::Toggle(APM_TOGGLE),
+        );
+    }
+
+    fn paint_sliders(&mut self) {
+        let body = Font::Body;
         for (i, s) in SLIDERS.into_iter().enumerate() {
-            let top = DIV_SLIDERS + i as i32 * SLIDER_H;
-            self.divider(top);
+            if s.tab() != self.tab {
+                continue;
+            }
+            let top = slider_top(i);
+            let dimmed = !s.usable(&self.cfg);
+            if s.tab() == Tab::Audio {
+                self.divider(top);
+            }
             let boosted = s == Slider::Gain && self.cfg.gain_db > 0;
             let fill = s.fill_color(&self.cfg);
             let value = s.value_text(&self.cfg);
-            self.text(s.label(), PAD_L, 170, top + 17, body, COL_TEXT, Align::Left);
-            let value_col = if boosted { mix(fill, COL_WHITE, 0.15) } else { COL_VALUE };
+            let label_col = if dimmed { COL_LABEL } else { COL_TEXT };
+            self.text(s.label(), PAD_L, 170, top + 17, body, label_col, Align::Left);
+            let value_col = if boosted {
+                mix(fill, COL_WHITE, 0.15)
+            } else if dimmed {
+                COL_LABEL
+            } else {
+                COL_VALUE
+            };
             self.text(&value, 160, PAD_R, top + 17, body, value_col, Align::Right);
 
             let cx = 18.0 + 224.0 * s.position(&self.cfg);
             let track_y = top as f32 + 30.0;
             self.rr(15.0, track_y, 230.0, 3.0, 1.5, COL_LINE);
             self.rr(15.0, track_y, cx - 15.0, 3.0, 1.5, fill);
-            self.rr(cx - 5.0, top as f32 + 27.0, 10.0, 10.0, 5.0, COL_WHITE);
+            self.rr(cx - 5.0, top as f32 + 27.0, 10.0, 10.0, 5.0, if dimmed { COL_KNOB_OFF } else { COL_WHITE });
         }
+    }
 
-        self.text("APM stereo guard", PAD_L, 210, 513, body, COL_TEXT, Align::Left);
-        self.text("Auto-recover if mono collapse", PAD_L, 210, 530, small, COL_LABEL, Align::Left);
+    fn paint_voice_tab(&mut self) {
+        let body = Font::Body;
+        let voice_cy = DIV_BODY + 17;
+        self.text("Stereo voice", PAD_L, 210, voice_cy, body, COL_TEXT, Align::Left);
         self.switch(
-            519,
-            self.cfg.apm_stereo_guard,
-            self.hover == HitZone::Toggle(APM_TOGGLE),
+            voice_cy,
+            self.cfg.stereo_voice,
+            self.hover == HitZone::Toggle(VOICE_TOGGLE),
         );
+        let note = "Spreads a mono microphone across both sides. Real stereo is left as it is.";
+        self.paragraph(note, DIV_BODY + ROW_H + SLIDER_H + 18, 4, COL_DIM);
 
-        self.text(BRAND, 180, PAD_R, 560, small, COL_LABEL, Align::Right);
     }
 
     fn switch(&mut self, cy: i32, on: bool, hovered: bool) {
@@ -1628,7 +1751,7 @@ unsafe extern "system" fn wnd_proc(
                     y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
                 };
                 unsafe { ScreenToClient(hwnd, &mut pt) };
-                if let Some(slider) = state.slider_row(state.to_logical(pt.y)) {
+                if let Some((slider, _)) = state.slider_row(state.to_logical(pt.y)) {
                     let up = ((wparam >> 16) & 0xFFFF) as i16 > 0;
                     let before = state.cfg.clone();
                     slider.step(&mut state.cfg, up, (wparam & MK_SHIFT) != 0);
@@ -1858,11 +1981,24 @@ mod tests {
         shot(&mut st, "2_quiet");
         (st.meter_l, st.meter_r) = (0.62, 0.5);
         st.cfg.gain_db = 8;
+        st.cfg.stereo_voice = true;
+        assert!(st.hit_test(230, DIV_BODY + 17) == HitZone::Toggle(0));
+        assert!(st.hit_test(100, DIV_APM - 10) == HitZone::Slider(Slider::Gain));
+        assert!(st.hit_test(200, DIV_TABS + 15) == HitZone::Tab(Tab::Voice));
+        assert!(st.hit_test(230, DIV_APM + 26) == HitZone::Toggle(APM_TOGGLE));
         st.cfg.bitrate_kbps = 256;
         Slider::SampleRate.set_position(&mut st.cfg, 0.67);
         shot(&mut st, "3_normal");
         (st.meter_l, st.meter_r) = (1.0, 0.94);
         st.cfg = StereoConfig { gain_db: 30, ui_minimized: false, ..Default::default() };
         shot(&mut st, "4_max");
+        st.tab = Tab::Voice;
+        (st.meter_l, st.meter_r) = (0.4, 0.55);
+        st.cfg = StereoConfig { ui_minimized: false, ..Default::default() };
+        shot(&mut st, "5_voice_default");
+        st.cfg.stereo_voice = true;
+        assert!(st.hit_test(230, DIV_BODY + 17) == HitZone::Toggle(VOICE_TOGGLE));
+        assert!(st.hit_test(100, DIV_BODY + ROW_H + 30) == HitZone::Slider(Slider::Width));
+        shot(&mut st, "6_voice_on");
     }
 }

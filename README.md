@@ -44,6 +44,9 @@ Purify is built on an open-source project, and we developed it further:
 - **A bitrate slider**, from 32 to 510 kbps. It was fixed at 510 before.
 - **A sample rate slider**: 8, 16, 24 or 48 kHz.
 - **Colours that follow the sound**: the level meters and the volume boost go from gray to blue to red as they rise.
+- **Stereo voice**: turns a mono microphone into stereo, with a **Width** slider.
+- **Position**: a pad that moves your voice left or right and makes it brighter or warmer. Only in the
+  [ready build](#position).
 - **Every Phoenix channel**: Stable, PTB, Canary and Development.
 - **Sunbird support**: Purify supports Discord Phoenix started through [Sunbird](https://sunbird.tools), including its
   `DiscordDevelopment.exe` builds.
@@ -72,6 +75,8 @@ It needs the Phoenix version of Discord. The older Discord app, the one without 
 | **Sample rate** | 8, 16, 24 or 48 kHz. |
 | **Volume boost** | -12 to +30 dB, with a limiter that softens the peaks. |
 | **Live meters** | Left and right levels, so you can see that the stereo is real. |
+| **Stereo voice and Width** | Spreads a mono microphone across both sides. Width sets how wide it sounds. Real stereo, such as music, is left as it is. |
+| **Position** | Drag the dot to place your voice: left, right, bright or warm. [Ready build only](#position). |
 | **Encoder options** | CBR, CELT only, music signal, 20 kHz fullband, DTX off, precision and complexity. |
 | **APM stereo guard** | Brings the stereo back if Discord's voice processing collapses it to mono. |
 | **Supports Sunbird** | Attaches to Discord Phoenix when you start it through [Sunbird](https://sunbird.tools). |
@@ -84,8 +89,8 @@ Pick one. If you only want to use Purify, take the ready build.
 
 | | For | File |
 |---|---|---|
-| **Ready build** | Using it right away | [Purify-win64.zip](https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest/download/Purify-win64.zip) |
-| **Source code** | Reading it, changing it, or building it yourself | [Purify-source.zip](https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest/download/Purify-source.zip) |
+| **Ready build** | Using it right away. Includes [Position](#position) | [Purify-win64.zip](https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest/download/Purify-win64.zip) |
+| **Source code** | Reading it, changing it, or building it yourself. Does not include Position | [Purify-source.zip](https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest/download/Purify-source.zip) |
 
 ## Getting started
 
@@ -93,7 +98,8 @@ Pick one. If you only want to use Purify, take the ready build.
 
 - Windows 10 or 11, 64-bit
 - Discord Phoenix: Stable, PTB, Canary or Development, started normally or through [Sunbird](https://sunbird.tools)
-- A stereo microphone, audio interface or virtual mixer. A mono microphone works, but both sides will sound the same.
+- A microphone, audio interface or virtual mixer. With a mono microphone, turn on
+  [Stereo voice](#stereo-voice-and-width) to make your voice stereo.
 
 Nothing else needs to be installed.
 
@@ -122,6 +128,30 @@ From then on it starts with Windows by itself.
 2. **Echo Cancellation:** Off
 3. **Automatic Gain Control:** Off
 
+### Stereo voice and Width
+
+A normal microphone records one channel, so your voice sounds the same on both sides and the menu says **Dual mono**.
+To make it stereo:
+
+1. Open the **Voice** tab in the Purify menu.
+2. Turn on **Stereo voice**.
+3. Move **Width** to choose how wide it sounds. 50% is a good start.
+
+It is off by default. It widens the voice, it does not replace a real stereo microphone. Anyone listening on one
+speaker still hears your normal voice.
+
+### Position
+
+The **Position** pad is in the **Voice** tab:
+
+- Left and right move your voice between the two sides.
+- Up makes it brighter, down makes it warmer.
+- Double-click the pad to go back to the center.
+
+> **Position is only in the ready build.** Its code is not in this repository or in `Purify-source.zip`. It is private
+> and belongs to the project owner, [MohmmedRad](https://github.com/MohmmedRad). If you build Purify from source, you
+> get everything except Position.
+
 ### Sunbird
 
 [Sunbird](https://sunbird.tools) is a separate project that starts Discord Phoenix with plugins. Purify works next to
@@ -140,6 +170,7 @@ it and needs no extra setup:
 | `Alt+Shift+S` | Hides or shows the menu. |
 | Click the title | Makes the menu smaller or bigger. |
 | Drag the title | Moves the menu. The position is saved. |
+| **Audio** and **Voice** tabs | Switch between the encoder settings and the voice settings. |
 | Double-click a slider | Puts it back to its default. |
 | Click **Channels** | Turns stereo on or off. Leave the voice channel and join again to apply it. |
 
@@ -154,6 +185,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 ```
 
 ## Build from source
+
+The source builds everything except [Position](#position), which is only in the ready build.
 
 ### Requirements
 
@@ -186,7 +219,7 @@ Run the tests with `cargo test --workspace`.
 | Problem | What to do |
 |---|---|
 | The menu does not appear | Press `Alt+Shift+S`. If it is still missing, quit Discord completely and open it again. |
-| The menu says **Dual mono** | Windows is recording one channel. Check [the microphone settings](#set-your-microphone-to-stereo). |
+| The menu says **Dual mono** | Both sides are the same. With a mono microphone, turn on [Stereo voice](#stereo-voice-and-width). With a stereo one, check [the microphone settings](#set-your-microphone-to-stereo). |
 | It stopped after a Discord update | Wait for a new release here, or open an issue with your Discord version. |
 
 <details>

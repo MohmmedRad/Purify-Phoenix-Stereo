@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "purify"
-version = "1.3.4"
+version = "1.4.1"
 dependencies = [
  "purify-shared",
 ]
 
 [[package]]
 name = "purify-hook"
-version = "1.3.4"
+version = "1.4.1"
 dependencies = [
  "purify-shared",
 ]
 
 [[package]]
 name = "purify-shared"
-version = "1.3.4"
+version = "1.4.1"

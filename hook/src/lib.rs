@@ -1,5 +1,6 @@
 mod trampoline;
 mod ui;
+mod voice;
 mod win32;
 
 use core::ffi::c_void;
@@ -113,6 +114,7 @@ static CONFIG_GEN: AtomicU64 = AtomicU64::new(1);
 static LAST_APPLIED_GEN: AtomicU64 = AtomicU64::new(0);
 static HOT_CFG: AtomicU64 = AtomicU64::new((48 << 40) | (510 << 24) | 0x0018_0A7F);
 static GAIN_MULT_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static VOICE_AMOUNT_BITS: AtomicU32 = AtomicU32::new(0);
 static LAST_APPLIED_GAIN_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
 
 #[inline]
@@ -122,6 +124,28 @@ fn db_to_linear(db: i16) -> f32 {
     } else {
         10.0f32.powf((db as f32) / 20.0)
     }
+}
+
+fn voice_amount(cfg: &StereoConfig) -> f32 {
+    if cfg.stereo_voice {
+        voice::MAX_AMOUNT * cfg.voice_width.min(100) as f32 / 100.0
+    } else {
+        0.0
+    }
+}
+
+fn publish_voice(cfg: &StereoConfig) {
+    VOICE_AMOUNT_BITS.store(voice_amount(cfg).to_bits(), Ordering::Release);
+}
+
+fn apply_voice(st: usize, buf: &mut [f32], enabled: bool) -> bool {
+    let tick = unsafe { GetTickCount64() };
+    let width = if enabled {
+        f32::from_bits(VOICE_AMOUNT_BITS.load(Ordering::Relaxed))
+    } else {
+        0.0
+    };
+    voice::widen(st, tick, buf, width)
 }
 
 #[inline]
@@ -228,6 +252,7 @@ fn log_line(msg: &str) {
 fn publish_hot_config(cfg: &StereoConfig) {
     HOT_CFG.store(HotConfig::pack(cfg), Ordering::Release);
     GAIN_MULT_BITS.store(db_to_linear(cfg.gain_db).to_bits(), Ordering::Release);
+    publish_voice(cfg);
 }
 
 fn reload_config(force: bool) -> StereoConfig {
@@ -286,9 +311,22 @@ pub(crate) fn apply_gain_live(gain_db: i16) {
     }
 }
 
+pub(crate) fn apply_voice_live(cfg: &StereoConfig) {
+    publish_voice(cfg);
+}
+
+fn voice_text(cfg: &StereoConfig) -> String {
+    format!(
+        "stereo_voice={} width={}%",
+        cfg.stereo_voice,
+        cfg.voice_width
+    )
+}
+
 pub(crate) fn update_config(cfg: StereoConfig) {
     let mut changed_ctl = false;
     let mut changed_gain = false;
+    let mut changed_voice = false;
     let lock = CONFIG_CACHE.get_or_init(|| Mutex::new(cfg.clone()));
     if let Ok(mut guard) = lock.lock() {
         changed_ctl = guard.enabled != cfg.enabled
@@ -303,6 +341,7 @@ pub(crate) fn update_config(cfg: StereoConfig) {
             || guard.sample_rate_khz != cfg.sample_rate_khz
             || guard.apm_stereo_guard != cfg.apm_stereo_guard;
         changed_gain = guard.gain_db != cfg.gain_db;
+        changed_voice = voice_text(&guard) != voice_text(&cfg);
         *guard = cfg.clone();
     }
 
@@ -322,9 +361,9 @@ pub(crate) fn update_config(cfg: StereoConfig) {
     if changed_ctl {
         CONFIG_GEN.fetch_add(1, Ordering::Release);
     }
-    if changed_ctl || changed_gain {
+    if changed_ctl || changed_gain || changed_voice {
         log_line(&format!(
-            "UI config updated: enabled={} bitrate={}k rate={}kHz gain={:+}dB cbr={} celt={} music={} fullband={} dtx_off={} c={} lsb={} apm_guard={}",
+            "UI config updated: enabled={} bitrate={}k rate={}kHz gain={:+}dB cbr={} celt={} music={} fullband={} dtx_off={} c={} lsb={} apm_guard={} {}",
             cfg.enabled,
             cfg.bitrate_kbps,
             cfg.sample_rate_khz,
@@ -336,7 +375,8 @@ pub(crate) fn update_config(cfg: StereoConfig) {
             cfg.disable_dtx,
             cfg.complexity,
             cfg.lsb_depth,
-            cfg.apm_stereo_guard
+            cfg.apm_stereo_guard,
+            voice_text(&cfg)
         ));
     }
 }
@@ -863,7 +903,10 @@ unsafe extern "C" fn detour_opus_encode_float(
         let prev_gain = f32::from_bits(LAST_APPLIED_GAIN_BITS.load(Ordering::Relaxed));
         let ramping = (target_gain - prev_gain).abs() > 1e-4;
 
-        let active_samples: &[f32] = if ramping || (target_gain - 1.0).abs() > 1e-4 {
+        boosted_buf[..sample_count].copy_from_slice(src);
+        let voiced = apply_voice(st as usize, &mut boosted_buf[..sample_count], hot.enabled);
+
+        let active_samples: &[f32] = if voiced || ramping || (target_gain - 1.0).abs() > 1e-4 {
             let step = if ramping {
                 (target_gain - prev_gain) / (frames as f32)
             } else {
@@ -872,8 +915,8 @@ unsafe extern "C" fn detour_opus_encode_float(
             let mut g = if ramping { prev_gain } else { target_gain };
             for i in 0..frames {
                 g += step;
-                let (l, cl) = soft_limit(src[i * 2] * g);
-                let (r, cr) = soft_limit(src[i * 2 + 1] * g);
+                let (l, cl) = soft_limit(boosted_buf[i * 2] * g);
+                let (r, cr) = soft_limit(boosted_buf[i * 2 + 1] * g);
                 boosted_buf[i * 2] = l;
                 boosted_buf[i * 2 + 1] = r;
                 if cl || cr {
@@ -1023,7 +1066,7 @@ unsafe extern "system" fn init_thread(_param: *mut c_void) -> DWORD {
 
     let cfg = reload_config(true);
     log_line(&format!(
-        "=== purify_hook v{} initialized | enabled={} bitrate={} gain={:+}dB cbr={} celt={} music={} fullband={} disable_dtx={} comp={} lsb={} ui={} ===",
+        "=== purify_hook v{} initialized | enabled={} bitrate={} gain={:+}dB cbr={} celt={} music={} fullband={} disable_dtx={} comp={} lsb={} {} ui={} ===",
         updater::APP_VERSION,
         cfg.enabled,
         cfg.bitrate_kbps as u32 * 1000,
@@ -1035,6 +1078,7 @@ unsafe extern "system" fn init_thread(_param: *mut c_void) -> DWORD {
         cfg.disable_dtx,
         cfg.complexity,
         cfg.lsb_depth,
+        voice_text(&cfg),
         cfg.ui_enabled
     ));
 
@@ -1204,4 +1248,69 @@ pub unsafe extern "system" fn DllMain(
         _ => {}
     }
     TRUE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static SENT: Mutex<Vec<f32>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn capture_encode(
+        _st: *mut c_void,
+        pcm: *const f32,
+        frame_size: i32,
+        data: *mut u8,
+        _max: i32,
+    ) -> i32 {
+        let pcm = unsafe { core::slice::from_raw_parts(pcm, frame_size as usize * 2) };
+        SENT.lock().unwrap().extend_from_slice(pcm);
+        unsafe { *data = 0xFC };
+        1
+    }
+
+    fn send_mono_call(frames: usize) -> (Vec<f32>, Vec<f32>) {
+        let st = 0x1234_5678usize as *mut c_void;
+        track_stereo_encoder(st);
+        let src: Vec<f32> = (0..frames * 960)
+            .flat_map(|i| [((i as f32) * 0.11).sin() * 0.3 + ((i as f32) * 0.27).sin() * 0.2; 2])
+            .collect();
+        let mut packet = [0u8; 1500];
+        SENT.lock().unwrap().clear();
+        for frame in src.chunks(1920) {
+            let n = unsafe {
+                detour_opus_encode_float(st, frame.as_ptr(), 960, packet.as_mut_ptr(), 1500)
+            };
+            assert_eq!(n, 1);
+        }
+        (src, SENT.lock().unwrap().clone())
+    }
+
+    #[test]
+    fn stereo_voice_reaches_the_encoder() {
+        ORIG_OPUS_ENCODE_FLOAT.store(
+            capture_encode as FnOpusEncodeFloat as usize,
+            Ordering::Release,
+        );
+        let mut cfg = StereoConfig::default();
+        publish_hot_config(&cfg);
+        let (src, sent) = send_mono_call(10);
+        assert_eq!(src, sent);
+        assert!(!LAST_TRUE_STEREO.load(Ordering::Relaxed));
+
+        cfg.stereo_voice = true;
+        publish_hot_config(&cfg);
+        let (src, sent) = send_mono_call(10);
+        assert!(stereo_metrics(&sent).2 > 0.05);
+        assert!(LAST_TRUE_STEREO.load(Ordering::Relaxed));
+        for (a, b) in src.chunks_exact(2).zip(sent.chunks_exact(2)) {
+            assert!((a[0] - (b[0] + b[1]) * 0.5).abs() < 1e-5);
+        }
+
+        cfg.gain_db = -6;
+        publish_hot_config(&cfg);
+        let (src, sent) = send_mono_call(10);
+        let (a, b) = (src[9_600], (sent[9_600] + sent[9_601]) * 0.5);
+        assert!((b - a * db_to_linear(-6)).abs() < 1e-4);
+    }
 }

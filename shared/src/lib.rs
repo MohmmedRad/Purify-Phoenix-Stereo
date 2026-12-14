@@ -635,6 +635,8 @@ pub fn forced_bandwidth(sample_rate_khz: u16, fullband: bool) -> Option<usize> {
     }
 }
 
+pub const DEFAULT_VOICE_WIDTH: u8 = 50;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StereoConfig {
     pub enabled: bool,
@@ -648,6 +650,8 @@ pub struct StereoConfig {
     pub disable_dtx: bool,
     pub complexity: u8,
     pub lsb_depth: u8,
+    pub stereo_voice: bool,
+    pub voice_width: u8,
     pub apm_stereo_guard: bool,
     pub ui_enabled: bool,
     pub ui_minimized: bool,
@@ -670,6 +674,8 @@ impl Default for StereoConfig {
             disable_dtx: true,
             complexity: 10,
             lsb_depth: 24,
+            stereo_voice: false,
+            voice_width: DEFAULT_VOICE_WIDTH,
             apm_stereo_guard: true,
             ui_enabled: true,
             ui_minimized: true,
@@ -696,6 +702,8 @@ impl StereoConfig {
              disable_dtx={}\n\
              complexity={}\n\
              lsb_depth={}\n\
+             stereo_voice={}\n\
+             voice_width={}\n\
              apm_stereo_guard={}\n\
              ui_enabled={}\n\
              ui_minimized={}\n\
@@ -713,6 +721,8 @@ impl StereoConfig {
             self.disable_dtx,
             self.complexity,
             self.lsb_depth,
+            self.stereo_voice,
+            self.voice_width.min(100),
             self.apm_stereo_guard,
             self.ui_enabled,
             self.ui_minimized,
@@ -764,6 +774,12 @@ impl StereoConfig {
                     "lsb_depth" => {
                         if let Ok(n) = val.parse::<u8>() {
                             cfg.lsb_depth = n.clamp(8, 24);
+                        }
+                    }
+                    "stereo_voice" => cfg.stereo_voice = as_bool,
+                    "voice_width" => {
+                        if let Ok(n) = val.parse::<u8>() {
+                            cfg.voice_width = n.min(100);
                         }
                     }
                     "apm_stereo_guard" => cfg.apm_stereo_guard = as_bool,
@@ -956,7 +972,7 @@ mod tests {
         }
     }
 
-#[test]
+    #[test]
     fn config_ini_round_trip() {
         let cfg = StereoConfig {
             enabled: true,
@@ -970,6 +986,8 @@ mod tests {
             disable_dtx: false,
             complexity: 9,
             lsb_depth: 24,
+            stereo_voice: true,
+            voice_width: 70,
             apm_stereo_guard: false,
             ui_enabled: true,
             ui_minimized: false,

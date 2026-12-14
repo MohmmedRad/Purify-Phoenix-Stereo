@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod autoupdate;
 mod win32;
 
 use core::ffi::c_void;
@@ -90,6 +91,7 @@ struct Args {
     once: bool,
     console_mode: bool,
     silent_mode: bool,
+    after_update: bool,
     launch_path: Option<PathBuf>,
     verify_path: Option<PathBuf>,
     check_update: bool,
@@ -168,6 +170,7 @@ fn parse_args() -> Result<Args, String> {
         once: false,
         console_mode: false,
         silent_mode: false,
+        after_update: false,
         launch_path: None,
         verify_path: None,
         check_update: false,
@@ -182,6 +185,7 @@ fn parse_args() -> Result<Args, String> {
             "-V" | "--version" => args.show_version = true,
             "--check-update" => args.check_update = true,
             "--console" | "--cli" => args.console_mode = true,
+            autoupdate::AFTER_UPDATE_FLAG => args.after_update = true,
             "--silent" | "--background" | "--autostart" => args.silent_mode = true,
             "--vbr" => args.overrides.cbr = Some(false),
             "--cbr" => args.overrides.cbr = Some(true),
@@ -760,7 +764,15 @@ fn main() {
     }
 
     let _instance_guard = if !args.once && args.target_pid.is_none() {
-        match acquire_single_instance() {
+        let mut instance = acquire_single_instance();
+        for _ in 0..50 {
+            if instance.is_some() || !args.after_update {
+                break;
+            }
+            thread::sleep(Duration::from_millis(200));
+            instance = acquire_single_instance();
+        }
+        match instance {
             Some(h) => Some(h),
             None => {
                 if cli_output {
@@ -774,6 +786,10 @@ fn main() {
     } else {
         None
     };
+
+    if _instance_guard.is_some() && !cli_output {
+        autoupdate::start(exe_dir.clone());
+    }
 
     let log_path = exe_dir.join("purify.log");
     let mut log_offset = fs::metadata(&log_path).map(|m| m.len()).unwrap_or(0);

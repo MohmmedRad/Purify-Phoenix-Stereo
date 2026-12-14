@@ -175,8 +175,9 @@ static DLL_DIR: OnceLock<PathBuf> = OnceLock::new();
 static LOG_LOCK: Mutex<()> = Mutex::new(());
 static CONFIG_CACHE: OnceLock<Mutex<StereoConfig>> = OnceLock::new();
 static LAST_INI_MTIME: Mutex<Option<SystemTime>> = Mutex::new(None);
-static UPDATE_INFO: OnceLock<UpdateInfo> = OnceLock::new();
-static UPDATE_READY: AtomicBool = AtomicBool::new(false);
+static UPDATE_INFO: Mutex<Option<UpdateInfo>> = Mutex::new(None);
+static UPDATE_SEQ: AtomicU32 = AtomicU32::new(0);
+const AUTO_UPDATE_WAIT_MS: u64 = 180_000;
 
 const MAX_TRACKED_ENCODERS: usize = 64;
 static STEREO_ENCODERS: [AtomicUsize; MAX_TRACKED_ENCODERS] =
@@ -381,15 +382,21 @@ pub(crate) fn update_config(cfg: StereoConfig) {
     }
 }
 
+pub(crate) fn update_seq() -> u32 {
+    UPDATE_SEQ.load(Ordering::Acquire)
+}
+
 pub(crate) fn available_update() -> Option<UpdateInfo> {
-    if UPDATE_READY.load(Ordering::Acquire) {
-        UPDATE_INFO.get().cloned()
-    } else {
-        None
-    }
+    UPDATE_INFO.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn publish_update(info: UpdateInfo) {
+    *UPDATE_INFO.lock().unwrap_or_else(|e| e.into_inner()) = Some(info);
+    UPDATE_SEQ.fetch_add(1, Ordering::Release);
 }
 
 unsafe extern "system" fn update_check_thread(_param: *mut c_void) -> DWORD {
+    let mut waiting = None;
     match updater::check_for_update() {
         UpdateCheckResult::UpdateAvailable(info) => {
             let note = info
@@ -397,31 +404,23 @@ unsafe extern "system" fn update_check_thread(_param: *mut c_void) -> DWORD {
                 .as_deref()
                 .map(|m| format!(" | note: {m}"))
                 .unwrap_or_default();
+            log_line(&format!(
+                "Update available [{}]: {} -> {} ({}){note}",
+                info.importance.label(),
+                info.current_version,
+                info.latest_version,
+                info.release_url
+            ));
             match info.importance {
-                UpdateImportance::Hotfix => {
-                    log_line(&format!(
-                        "Update available [HOTFIX - silent in UI]: {} -> {} ({}){note}",
-                        info.current_version, info.latest_version, info.release_url
-                    ));
-                }
+                UpdateImportance::Hotfix => {}
                 UpdateImportance::Critical => {
                     CRITICAL_UPDATE_LOCK.store(true, Ordering::Release);
                     CONFIG_GEN.fetch_add(1, Ordering::Release);
-                    log_line(&format!(
-                        "CRITICAL UPDATE REQUIRED: {} -> {} ({}){note} - stereo disabled until updated",
-                        info.current_version, info.latest_version, info.release_url
-                    ));
-                    let _ = UPDATE_INFO.set(info);
-                    UPDATE_READY.store(true, Ordering::Release);
+                    log_line("Stereo is off until the update is installed.");
+                    publish_update(info);
                 }
-                UpdateImportance::Recommended => {
-                    log_line(&format!(
-                        "Update available [RECOMMENDED]: {} -> {} ({}){note}",
-                        info.current_version, info.latest_version, info.release_url
-                    ));
-                    let _ = UPDATE_INFO.set(info);
-                    UPDATE_READY.store(true, Ordering::Release);
-                }
+                UpdateImportance::Recommended if get_config().auto_update => waiting = Some(info),
+                UpdateImportance::Recommended => publish_update(info),
             }
         }
         UpdateCheckResult::UpToDate => {
@@ -436,6 +435,34 @@ unsafe extern "system" fn update_check_thread(_param: *mut c_void) -> DWORD {
         UpdateCheckResult::Error(e) => {
             log_line(&format!("Update check skipped: {e}"));
         }
+    }
+
+    let Some(dir) = DLL_DIR.get() else { return 0 };
+    let started = unsafe { GetTickCount64() };
+    while !SHUTDOWN_REQUESTED.load(Ordering::Acquire) {
+        if let Some(version) = updater::installed_newer(dir, updater::APP_VERSION) {
+            log_line(&format!("Update installed: {version}. Restart Discord to finish."));
+            let critical = CRITICAL_UPDATE_LOCK.load(Ordering::Relaxed);
+            publish_update(UpdateInfo {
+                current_version: updater::format_tag(updater::APP_VERSION),
+                latest_version: version,
+                release_url: updater::GITHUB_RELEASES_URL.to_string(),
+                message: None,
+                importance: if critical {
+                    UpdateImportance::Critical
+                } else {
+                    UpdateImportance::Recommended
+                },
+                installed: true,
+            });
+            break;
+        }
+        if unsafe { GetTickCount64() }.saturating_sub(started) > AUTO_UPDATE_WAIT_MS {
+            if let Some(info) = waiting.take() {
+                publish_update(info);
+            }
+        }
+        unsafe { Sleep(5000) };
     }
     0
 }

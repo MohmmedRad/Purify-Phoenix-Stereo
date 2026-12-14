@@ -652,6 +652,7 @@ pub struct StereoConfig {
     pub lsb_depth: u8,
     pub stereo_voice: bool,
     pub voice_width: u8,
+    pub auto_update: bool,
     pub apm_stereo_guard: bool,
     pub ui_enabled: bool,
     pub ui_minimized: bool,
@@ -676,6 +677,7 @@ impl Default for StereoConfig {
             lsb_depth: 24,
             stereo_voice: false,
             voice_width: DEFAULT_VOICE_WIDTH,
+            auto_update: true,
             apm_stereo_guard: true,
             ui_enabled: true,
             ui_minimized: true,
@@ -704,6 +706,7 @@ impl StereoConfig {
              lsb_depth={}\n\
              stereo_voice={}\n\
              voice_width={}\n\
+             auto_update={}\n\
              apm_stereo_guard={}\n\
              ui_enabled={}\n\
              ui_minimized={}\n\
@@ -723,6 +726,7 @@ impl StereoConfig {
             self.lsb_depth,
             self.stereo_voice,
             self.voice_width.min(100),
+            self.auto_update,
             self.apm_stereo_guard,
             self.ui_enabled,
             self.ui_minimized,
@@ -777,6 +781,7 @@ impl StereoConfig {
                         }
                     }
                     "stereo_voice" => cfg.stereo_voice = as_bool,
+                    "auto_update" => cfg.auto_update = as_bool,
                     "voice_width" => {
                         if let Ok(n) = val.parse::<u8>() {
                             cfg.voice_width = n.min(100);
@@ -988,6 +993,7 @@ mod tests {
             lsb_depth: 24,
             stereo_voice: true,
             voice_width: 70,
+            auto_update: false,
             apm_stereo_guard: false,
             ui_enabled: true,
             ui_minimized: false,

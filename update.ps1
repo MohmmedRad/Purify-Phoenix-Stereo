@@ -251,9 +251,7 @@ try {
 
     if ($newUpd) {
         $destUpd = Join-Path $InstallDir "update.ps1"
-        if ($MyInvocation.MyCommand.Path -ne $destUpd) {
-            Copy-Item -Path $newUpd.FullName -Destination $destUpd -Force -ErrorAction SilentlyContinue
-        }
+        Copy-Item -Path $newUpd.FullName -Destination $destUpd -Force -ErrorAction SilentlyContinue
     }
     if ($newUpdBat) {
         $destUpdBat = Join-Path $InstallDir "update.bat"

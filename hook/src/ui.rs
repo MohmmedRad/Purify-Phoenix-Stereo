@@ -702,6 +702,7 @@ struct UiState {
     last_hooks_active: u32,
     last_waiting_media: bool,
     last_encoder_epoch: u64,
+    update_seq: u32,
     update_info: Option<UpdateInfo>,
     update_screen: bool,
     update_dismissed: bool,
@@ -716,6 +717,7 @@ impl UiState {
         let dpi = unsafe { get_system_dpi() };
         let cfg = crate::get_config();
         let fonts = unsafe { Fonts::create(dpi) };
+        let update_seq = crate::update_seq();
         let update_info = crate::available_update();
         let update_screen = update_info.is_some();
         let update_auto_expanded = update_screen && cfg.ui_minimized;
@@ -750,6 +752,7 @@ impl UiState {
             last_hooks_active: snap.hooks_active,
             last_waiting_media: snap.waiting_media,
             last_encoder_epoch: snap.encoder_epoch,
+            update_seq,
             update_info,
             update_screen,
             update_dismissed: false,
@@ -824,8 +827,16 @@ impl UiState {
         }
 
         if self.on_update_screen() {
+            let installed = self.update_info.as_ref().is_some_and(|i| i.installed);
             if in_rect(lx, ly, PAD_L, 166, PAD_R, 195) {
-                return HitZone::UpdateOpenBtn;
+                return match (installed, self.is_critical_update()) {
+                    (true, true) => HitZone::None,
+                    (true, false) => HitZone::UpdateDismissBtn,
+                    (false, _) => HitZone::UpdateOpenBtn,
+                };
+            }
+            if installed {
+                return HitZone::None;
             }
             if !self.is_critical_update() && in_rect(lx, ly, PAD_L, 204, PAD_R, 233) {
                 return HitZone::UpdateDismissBtn;
@@ -1008,9 +1019,12 @@ impl UiState {
     }
 
     unsafe fn update_telemetry(&mut self) {
-        if self.update_info.is_none() {
+        let seq = crate::update_seq();
+        if self.update_seq != seq {
+            self.update_seq = seq;
             if let Some(info) = crate::available_update() {
                 let is_crit = info.importance == UpdateImportance::Critical;
+                self.update_dismissed &= !info.installed;
                 self.update_info = Some(info);
                 if is_crit || !self.update_dismissed {
                     self.update_screen = true;
@@ -1472,10 +1486,26 @@ impl UiState {
         let (body, small) = (Font::Body, Font::Small);
         self.divider(HEADER_H - 1);
 
-        let heading = if critical { "Update required" } else { "Update available" };
+        let heading = if info.installed {
+            "Update installed"
+        } else if critical {
+            "Update required"
+        } else {
+            "Update available"
+        };
         self.text(heading, PAD_L, PAD_R, 60, body, COL_TEXT, Align::Left);
         let versions = format!("{} to {}", info.current_version, info.latest_version);
         self.text(&versions, PAD_L, PAD_R, 78, small, COL_DIM, Align::Left);
+
+        if info.installed {
+            self.paragraph("Restart Discord to finish the update.", 100, 4, COL_VALUE);
+            if !critical {
+                let col = if self.hover == HitZone::UpdateDismissBtn { COL_ACCENT_HOVER } else { COL_ACCENT };
+                self.rr(15.0, 166.0, 230.0, 30.0, 6.0, col);
+                self.text("OK", PAD_L, PAD_R, 181, body, COL_WHITE, Align::Center);
+            }
+            return;
+        }
 
         let note = info.message.as_deref().unwrap_or(if critical {
             "Stereo stays off until this version is updated."
@@ -2000,5 +2030,18 @@ mod tests {
         assert!(st.hit_test(230, DIV_BODY + 17) == HitZone::Toggle(VOICE_TOGGLE));
         assert!(st.hit_test(100, DIV_BODY + ROW_H + 30) == HitZone::Slider(Slider::Width));
         shot(&mut st, "6_voice_on");
+        st.cfg = StereoConfig { ui_minimized: false, ..Default::default() };
+        st.update_screen = true;
+        st.update_info = Some(UpdateInfo {
+            current_version: "v1.5.0".into(),
+            latest_version: "v1.6.0".into(),
+            release_url: String::new(),
+            message: None,
+            importance: UpdateImportance::Recommended,
+            installed: true,
+        });
+        assert!(st.hit_test(130, 180) == HitZone::UpdateDismissBtn);
+        assert!(st.hit_test(130, 220) == HitZone::None);
+        shot(&mut st, "7_update_installed");
     }
 }

@@ -50,7 +50,7 @@ Purify is built on an open-source project, and we developed it further:
 - **Every Phoenix channel**: Stable, PTB, Canary and Development.
 - **Sunbird support**: Purify supports Discord Phoenix started through [Sunbird](https://sunbird.tools), including its
   `DiscordDevelopment.exe` builds.
-- **Our own releases**: updates come from this repository.
+- **Automatic updates**: new releases from this repository install themselves. [Details](#updating-and-removing).
 
 ## Supported Discord versions
 
@@ -176,7 +176,15 @@ it and needs no extra setup:
 
 ## Updating and removing
 
-To update, run `update.bat` in `%LocalAppData%\Purify`. Your settings are kept.
+Purify updates itself. It looks for a new release here when it starts and every 6 hours after that, downloads
+`Purify-win64.zip`, checks it against the SHA-256 checksum GitHub lists for it, and installs it. Your settings are kept
+and Discord is never closed for you. The menu says **Update installed**, and the new version is used the next time you
+start Discord.
+
+To turn it off, set `auto_update=false` in `%LocalAppData%\Purify\purify.ini`. You can then update by running
+`update.bat` in the same folder.
+
+Versions before 1.5.0 do not update themselves. Run `update.bat` once to move to 1.5.0.
 
 To remove it, close Discord and run this in the folder you extracted:
 
@@ -209,6 +217,9 @@ Then build it and install it:
 cargo build --release --workspace
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+A copy you built yourself is also replaced by the ready build when a newer release comes out. Set `auto_update=false`
+to keep yours.
 
 This produces `Purify.exe` and `purify_hook.dll` in `target/release`. Restart Discord after installing.
 

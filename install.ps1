@@ -218,6 +218,11 @@ try {
 }
 Write-Ok "Installed to $InstallDir"
 
+$versionLine = (& $destExe --version 2>$null | Select-Object -First 1) -as [string]
+if ($versionLine -match "v\d+\.\d+(?:\.\d+)?") {
+    Set-Content -Path (Join-Path $InstallDir "version.txt") -Value $Matches[0] -Encoding ASCII
+}
+
 foreach ($helper in @("update.ps1", "update.bat")) {
     $srcHelper = Join-Path $ScriptDir $helper
     if (Test-Path $srcHelper) {

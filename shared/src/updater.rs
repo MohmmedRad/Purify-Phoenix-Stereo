@@ -1,10 +1,17 @@
 use core::ffi::c_void;
+use std::path::Path;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_OWNER: &str = "MohmmedRad";
 pub const GITHUB_REPO: &str = "Purify-Phoenix-Stereo";
 pub const GITHUB_REPO_URL: &str = "https://github.com/MohmmedRad/Purify-Phoenix-Stereo";
 pub const GITHUB_RELEASES_URL: &str = "https://github.com/MohmmedRad/Purify-Phoenix-Stereo/releases/latest";
+pub const RELEASE_ASSET: &str = "Purify-win64.zip";
+pub const VERSION_FILE: &str = "version.txt";
+
+const API_HEADERS: &str = "Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
+const MAX_JSON: usize = 256 * 1024;
+const MAX_DOWNLOAD: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateImportance {
@@ -30,6 +37,7 @@ pub struct UpdateInfo {
     pub release_url: String,
     pub message: Option<String>,
     pub importance: UpdateImportance,
+    pub installed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,7 +315,7 @@ fn wide_z(s: &str) -> Vec<u16> {
 struct HttpResponse {
     status: u32,
     location: Option<String>,
-    body: String,
+    body: Vec<u8>,
 }
 
 #[cfg(windows)]
@@ -316,7 +324,7 @@ fn https_get(
     path: &str,
     extra_headers: Option<&str>,
     follow_redirects: bool,
-    read_body: bool,
+    max_body: usize,
 ) -> Result<HttpResponse, String> {
     use winhttp::*;
 
@@ -458,8 +466,8 @@ fn https_get(
     };
 
     let mut body_bytes = Vec::new();
-    if read_body {
-        while body_bytes.len() < 256 * 1024 {
+    if max_body > 0 {
+        while body_bytes.len() < max_body {
             let mut avail: DWORD = 0;
             if unsafe { WinHttpQueryDataAvailable(req, &mut avail) } == FALSE || avail == 0 {
                 break;
@@ -492,25 +500,24 @@ fn https_get(
     Ok(HttpResponse {
         status,
         location,
-        body: String::from_utf8_lossy(&body_bytes).into_owned(),
+        body: body_bytes,
     })
 }
 
 #[cfg(windows)]
 pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
     let api_path = format!("/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
-    let headers = "Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
 
     let (tag, url, message, importance) =
-        match https_get("api.github.com", &api_path, Some(headers), true, true) {
-            Ok(resp) if resp.status == 200 => match parse_github_release_json(&resp.body) {
+        match https_get("api.github.com", &api_path, Some(API_HEADERS), true, MAX_JSON) {
+            Ok(resp) if resp.status == 200 => match parse_github_release_json(&String::from_utf8_lossy(&resp.body)) {
                 Some(quad) => quad,
                 None => return UpdateCheckResult::Error("unexpected GitHub release JSON".to_string()),
             },
             Ok(resp) if resp.status == 404 => return UpdateCheckResult::NoReleaseYet,
             Ok(_) | Err(_) => {
                 let web_path = format!("/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
-                match https_get("github.com", &web_path, None, false, false) {
+                match https_get("github.com", &web_path, None, false, 0) {
                     Ok(resp) if (300..400).contains(&resp.status) => {
                         if let Some(loc) = resp.location {
                             if let Some(tag) = parse_tag_from_redirect_url(&loc) {
@@ -541,10 +548,125 @@ pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
             release_url: url,
             message,
             importance,
+            installed: false,
         })
     } else {
         UpdateCheckResult::UpToDate
     }
+}
+
+pub fn installed_newer(dir: &Path, current: &str) -> Option<String> {
+    let tag = std::fs::read_to_string(dir.join(VERSION_FILE)).ok()?;
+    is_newer_version(current, tag.trim()).then(|| format_tag(tag.trim()))
+}
+
+fn release_asset_digest(json: &str) -> Option<String> {
+    let at = json.find(&format!("\"{RELEASE_ASSET}\""))?;
+    let digest = extract_json_string(&json[at..], "digest")?;
+    let hex = digest.strip_prefix("sha256:")?.to_ascii_lowercase();
+    (hex.len() == 64).then_some(hex)
+}
+
+#[cfg(windows)]
+pub fn download_newer_release(current: &str) -> Result<Option<(String, Vec<u8>)>, String> {
+    let api_path = format!("/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
+    let resp = https_get("api.github.com", &api_path, Some(API_HEADERS), true, MAX_JSON)?;
+    if resp.status != 200 {
+        return Err(format!("GitHub returned HTTP {}", resp.status));
+    }
+    let json = String::from_utf8_lossy(&resp.body);
+    let (tag, ..) = parse_github_release_json(&json).ok_or("unexpected GitHub release JSON")?;
+    let tag = format_tag(&tag);
+    if !is_newer_version(current, &tag) {
+        return Ok(None);
+    }
+    if !tag.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')) {
+        return Err(format!("unexpected release name {tag}"));
+    }
+    let digest = release_asset_digest(&json).ok_or("the release has no checksum")?;
+    let path = format!("/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/{RELEASE_ASSET}");
+    let file = https_get("github.com", &path, None, true, MAX_DOWNLOAD)?;
+    if file.status != 200 {
+        return Err(format!("the download returned HTTP {}", file.status));
+    }
+    if sha256_hex(&file.body) != digest {
+        return Err("the download does not match its checksum".to_string());
+    }
+    Ok(Some((tag, file.body)))
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    const PRIMES: [u32; 64] = {
+        let mut primes = [0u32; 64];
+        let (mut n, mut found) = (2u32, 0);
+        while found < 64 {
+            let (mut d, mut prime) = (2, true);
+            while d * d <= n {
+                if n % d == 0 {
+                    prime = false;
+                }
+                d += 1;
+            }
+            if prime {
+                primes[found] = n;
+                found += 1;
+            }
+            n += 1;
+        }
+        primes
+    };
+    const fn root_bits(n: u32, power: u32) -> u32 {
+        let (mut low, mut high) = (0u128, 1u128 << 37);
+        let target = (n as u128) << (32 * power);
+        while high - low > 1 {
+            let mid = (low + high) / 2;
+            let value = if power == 2 { mid * mid } else { mid * mid * mid };
+            if value <= target {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low as u32
+    }
+    let k = PRIMES.map(|p| root_bits(p, 3));
+    let mut h: [u32; 8] = core::array::from_fn(|i| root_bits(PRIMES[i], 2));
+
+    let mut message = data.to_vec();
+    message.push(0x80);
+    message.resize((message.len() + 8).next_multiple_of(64) - 8, 0);
+    message.extend((data.len() as u64 * 8).to_be_bytes());
+    for block in message.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for (slot, b) in w.iter_mut().zip(block.chunks_exact(4)) {
+            *slot = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+        }
+        for i in 16..64 {
+            let (a, b) = (w[i - 15], w[i - 2]);
+            let s0 = a.rotate_right(7) ^ a.rotate_right(18) ^ (a >> 3);
+            let s1 = b.rotate_right(17) ^ b.rotate_right(19) ^ (b >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let mut v = h;
+        for i in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let choice = (v[4] & v[5]) ^ (!v[4] & v[6]);
+            let t1 = v[7]
+                .wrapping_add(s1)
+                .wrapping_add(choice)
+                .wrapping_add(k[i])
+                .wrapping_add(w[i]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let majority = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+            v.copy_within(0..7, 1);
+            v[4] = v[4].wrapping_add(t1);
+            v[0] = t1.wrapping_add(s0).wrapping_add(majority);
+        }
+        for (a, b) in h.iter_mut().zip(v) {
+            *a = a.wrapping_add(b);
+        }
+    }
+    h.iter().map(|v| format!("{v:08x}")).collect()
 }
 
 #[cfg(windows)]
@@ -555,6 +677,23 @@ pub fn check_for_update() -> UpdateCheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sha256_matches_the_standard_values() {
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(sha256_hex(&[b'a'; 119]), "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb");
+    }
+
+    #[test]
+    fn finds_the_checksum_of_the_ready_build() {
+        let digest = "ab".repeat(32);
+        let json = format!(
+            r#"{{"assets":[{{"name":"Purify-source.zip","digest":"sha256:00"}},{{"name":"Purify-win64.zip","size":1,"digest":"sha256:{digest}"}}]}}"#
+        );
+        assert_eq!(release_asset_digest(&json), Some(digest));
+        assert_eq!(release_asset_digest(r#"{"name":"Purify-win64.zip","digest":null}"#), None);
+    }
 
     #[test]
     fn semver_comparison() {
